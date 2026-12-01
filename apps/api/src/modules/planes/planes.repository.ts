@@ -10,7 +10,9 @@ export const CODIGO_PLAN_PREMIUM = "PREMIUM";
 /**
  * Condición SQL «el prestador tiene hoy un plan con destacados», para
  * incrustar en una consulta $queryRaw con perfiles_prestador como `p`.
- * Una suscripción ACTIVA con el término ya pasado NO cuenta, aunque todavía
+ * Dan premium la ACTIVA y la EN_GRACIA (un cobro de renovación falló, pero
+ * se mantiene unos días); la PENDIENTE nunca. Una con el término ya pasado
+ * NO cuenta, aunque todavía
  * no se haya cerrado como VENCIDA: así la franja pública no necesita
  * escribir nada para estar al día. Texto fijo, sin valores del usuario.
  */
@@ -19,13 +21,13 @@ export const condicionPrestadorConDestacados = Prisma.sql`EXISTS (
     FROM suscripciones dest_su
     JOIN planes dest_pl ON dest_pl.id = dest_su.plan_id
    WHERE dest_su.usuario_id = p.usuario_id
-     AND dest_su.estado = 'ACTIVA'
+     AND dest_su.estado IN ('ACTIVA', 'EN_GRACIA')
      AND dest_su.termino > now()
      AND dest_pl.con_destacados
 )`;
 
 /**
- * Cierra como VENCIDA cada suscripción ACTIVA cuyo término ya pasó, y deja
+ * Cierra como VENCIDA cada suscripción ACTIVA o EN_GRACIA cuyo término ya pasó, y deja
  * en la bitácora un evento VENCIMIENTO sin autor (lo hizo el sistema). Se
  * llama AL CONSULTAR (el plan de un prestador, el panel), no con un
  * proceso programado. Una sola sentencia: no hay cierre sin su evento.
@@ -36,7 +38,7 @@ export async function cerrarVencidas(alcance: { usuarioId: string } | "todas", c
     WITH vencidas AS (
       UPDATE suscripciones
          SET estado = 'VENCIDA', actualizado_en = now()
-       WHERE estado = 'ACTIVA' AND termino <= now() AND ${filtro}
+       WHERE estado IN ('ACTIVA', 'EN_GRACIA') AND termino <= now() AND ${filtro}
       RETURNING id
     )
     INSERT INTO eventos_suscripcion (id, suscripcion_id, tipo, autor_id, motivo, creado_en)
@@ -55,12 +57,29 @@ export async function planesVigentes() {
   return prisma.plan.findMany({ where: { vigente: true }, orderBy: { precioMensual: "asc" }, select: seleccionPlan });
 }
 
-/** La suscripción que rige hoy: ACTIVA y con el término por delante. */
+/** Los estados que dan el plan (con el término por delante). */
+export const ESTADOS_CON_PLAN = ["ACTIVA", "EN_GRACIA"] as const;
+
+/** La suscripción que rige hoy: ACTIVA o EN_GRACIA, con el término por delante. */
 export async function suscripcionVigente(usuarioId: string, cliente: Cliente = prisma) {
   return cliente.suscripcion.findFirst({
-    where: { usuarioId, estado: "ACTIVA", termino: { gt: new Date() } },
-    select: { id: true, inicio: true, termino: true, origen: true, plan: { select: seleccionPlan } },
+    where: { usuarioId, estado: { in: [...ESTADOS_CON_PLAN] }, termino: { gt: new Date() } },
+    select: {
+      id: true,
+      inicio: true,
+      termino: true,
+      origen: true,
+      estado: true,
+      pagadoHasta: true,
+      renovacionCanceladaEn: true,
+      plan: { select: seleccionPlan },
+    },
   });
+}
+
+/** ¿Tiene una contratación por la pasarela esperando el pago (y todavía no caducada)? */
+export async function tieneContratacionPendiente(usuarioId: string): Promise<boolean> {
+  return (await prisma.suscripcion.count({ where: { usuarioId, estado: "PENDIENTE", caducaEn: { gt: new Date() } } })) > 0;
 }
 
 /**
@@ -92,7 +111,8 @@ export type ResultadoActivar = { resultado: "activada"; id: string; termino: Dat
  * Activa un plan por `meses` meses: la suscripción y su evento ACTIVACION,
  * en una transacción. Los meses los suma PostgreSQL (un mes después del 31
  * de enero es el 28 o 29 de febrero, no el 3 de marzo). Si el usuario ya
- * tiene una ACTIVA, el índice único parcial la rechaza: «ya_activa».
+ * tiene una abierta (activa, en gracia o una contratación pendiente de
+ * pago), el índice único parcial la rechaza: «ya_activa».
  */
 export async function activarSuscripcion(datos: { usuarioId: string; planId: string; meses: number; autorId: string; motivo: string }): Promise<ResultadoActivar> {
   try {
@@ -116,12 +136,13 @@ export async function activarSuscripcion(datos: { usuarioId: string; planId: str
   }
 }
 
-/** Cancela una ACTIVA (vigente) y deja el evento. false: ya no estaba activa. */
+/** Cancela una vigente (activa o en gracia) y deja el evento. false: ya no estaba vigente. */
 export async function cancelarSuscripcion(datos: { id: string; autorId: string; motivo: string }): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
+    const ahora = new Date();
     const { count } = await tx.suscripcion.updateMany({
-      where: { id: datos.id, estado: "ACTIVA", termino: { gt: new Date() } },
-      data: { estado: "CANCELADA" },
+      where: { id: datos.id, estado: { in: [...ESTADOS_CON_PLAN] }, termino: { gt: ahora } },
+      data: { estado: "CANCELADA", renovacionCanceladaEn: ahora },
     });
     if (count === 0) return false;
     await tx.eventoSuscripcion.create({ data: { suscripcionId: datos.id, tipo: "CANCELACION", autorId: datos.autorId, motivo: datos.motivo } });
@@ -130,13 +151,16 @@ export async function cancelarSuscripcion(datos: { id: string; autorId: string; 
 }
 
 export async function buscarSuscripcion(id: string) {
-  return prisma.suscripcion.findUnique({ where: { id }, select: { id: true, usuarioId: true } });
+  return prisma.suscripcion.findUnique({
+    where: { id },
+    select: { id: true, usuarioId: true, estado: true, origen: true, proveedor: true, idSuscripcionExterna: true },
+  });
 }
 
-/** Las ACTIVAS vigentes, las que vencen primero arriba, con su titular. */
+/** Las vigentes (activas o en gracia), las que vencen primero arriba, con su titular. */
 export async function suscripcionesVigentes() {
   return prisma.suscripcion.findMany({
-    where: { estado: "ACTIVA", termino: { gt: new Date() } },
+    where: { estado: { in: [...ESTADOS_CON_PLAN] }, termino: { gt: new Date() } },
     orderBy: [{ termino: "asc" }, { id: "asc" }],
     take: 500,
     select: {
@@ -144,6 +168,8 @@ export async function suscripcionesVigentes() {
       inicio: true,
       termino: true,
       origen: true,
+      estado: true,
+      renovacionCanceladaEn: true,
       plan: { select: { codigo: true, nombre: true } },
       usuario: { select: { id: true, nombre: true, correo: true } },
     },

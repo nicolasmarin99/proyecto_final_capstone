@@ -5,6 +5,7 @@ import { ColaReportes } from "../componentes/ColaReportes";
 import { FotosReportadas } from "../componentes/FotosReportadas";
 import { ModeracionImagenes } from "../componentes/ModeracionImagenes";
 import { PendientesPorPrestador } from "../componentes/PendientesPorPrestador";
+import { PagosAdmin } from "../componentes/PagosAdmin";
 import { SuscripcionesAdmin } from "../componentes/SuscripcionesAdmin";
 import { clienteApi, ErrorApi, type ClienteApi, type ResumenAdmin } from "../api/cliente";
 import { Pagina } from "../componentes/Pagina";
@@ -79,8 +80,10 @@ export default function PaginaAdmin({ cliente = clienteApi }: { cliente?: Client
             <PendientesPorPrestador cliente={cliente} />
             {/* Fotos de perfil de cualquier cuenta: solo las reportadas. */}
             <FotosReportadas cliente={cliente} />
-            {/* Planes: activar el premium a mano (sin pasarela todavía) y cancelar. */}
+            {/* Planes: activar el premium a mano (origen MANUAL) y cancelar. */}
             <SuscripcionesAdmin cliente={cliente} />
+            {/* Pagos con Flow: los confirmados y los incidentes. */}
+            <PagosAdmin cliente={cliente} />
 
             {/*
               Consulta: lo que ya no está pendiente. Los reportes resueltos,

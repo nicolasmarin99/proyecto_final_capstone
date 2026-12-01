@@ -255,6 +255,96 @@ los Secrets del repositorio. A mano: `npm run extracciones:procesar --workspace=
 > la facturación del proyecto de Google Cloud (la misma clave pasa a ser de
 > pago) o poner `LECTURA_PROVEEDOR="ninguno"`.
 
+#### Pagos con Flow (plan Premium)
+
+El plan Premium se cobra con [Flow](https://www.flow.cl) como suscripción
+mensual. **Los datos de la tarjeta nunca pasan por la API:** el prestador la
+registra en el sitio de Flow y la API solo guarda identificadores opacos
+(cliente, suscripción, cobro). Con `PAGOS_PROVEEDOR="ninguno"` (el valor por
+defecto) el pago en línea está apagado y el premium solo lo activa un
+administrador.
+
+```env
+PAGOS_PROVEEDOR="flow"                      # "ninguno" lo apaga; "simulado" NO arranca en producción
+FLOW_ENTORNO="sandbox"                      # "produccion" = dinero real (solo con NODE_ENV=production)
+FLOW_API_KEY="..."                          # Flow → «Mis datos»
+FLOW_SECRET_KEY="..."                       # Flow → «Mis datos»
+FLOW_PLAN_ID="PremiumMensual"               # el planId del plan creado en Flow
+PAGOS_URL_PUBLICA_API="https://api.ejemplo.cl"   # la URL pública de esta API
+PAGOS_SECRETO_URL="..."                     # 32+ caracteres al azar; firma la URL de confirmación
+```
+
+Todas van solo en el panel del servicio donde corre la API (Render) y en los
+Secrets de GitHub, nunca en el repositorio. Las credenciales están en «Mis
+datos» de la cuenta de Flow: <https://www.flow.cl/app/web/misDatos.php>
+(sandbox: <https://sandbox.flow.cl/app/web/misDatos.php>). Las de sandbox no
+sirven en producción y viceversa.
+
+**Qué URL se registra en Flow y dónde.** Flow avisa cada pago del plan a la
+`urlCallback` **del plan**. Esa URL es la de confirmación de la API, con una
+firma propia (Flow no firma sus avisos; ver
+`apps/api/src/modules/pagos/pagos.firma.ts`). Para obtenerla, con las mismas
+`PAGOS_URL_PUBLICA_API` y `PAGOS_SECRETO_URL` de producción:
+
+```bash
+npm run pagos:url-confirmacion --workspace=@localcl/api
+# → https://api.ejemplo.cl/pagos/notificaciones/confirmacion?firma=...
+```
+
+1. En la cuenta de Flow, crea el plan de suscripción con:
+   - `planId` = el valor de `FLOW_PLAN_ID`;
+   - monto = el precio del plan PREMIUM en la tabla `planes` (hoy 4990, en CLP);
+   - periodicidad mensual;
+   - `urlCallback` = la URL que imprimió el comando.
+   Si el formulario del panel no muestra el campo `urlCallback`, el plan se
+   crea con el servicio `plans/create` de la API de Flow.
+2. **La URL queda fija.** Flow no deja editar un plan que ya tiene suscriptores,
+   salvo los días de prueba. Por eso `PAGOS_SECRETO_URL` es propia y no es la
+   secretKey de Flow: así se puede rotar la secretKey sin romper la
+   confirmación. Si alguna vez hay que cambiar `PAGOS_SECRETO_URL`, hay que
+   crear un plan nuevo en Flow.
+3. La URL de retorno (`/pagos/notificaciones/retorno`) **no** se registra: la
+   API la envía firmada en cada contratación.
+4. Si el monto del plan en Flow no coincide con el precio de la tabla
+   `planes`, ningún pago activa el plan: queda como incidente en el panel y
+   llega un correo al administrador.
+
+**Antes de cobrar de verdad:** recorre el flujo completo con
+`FLOW_ENTORNO="sandbox"` y las tarjetas de prueba de la documentación de Flow.
+Las pruebas automatizadas nunca llaman a Flow: usan el proveedor simulado y
+`apps/api/tests/setup.ts` bloquea toda petición a `flow.cl`.
+
+**Reconciliación.** Render (plan gratuito) suspende la API por inactividad y
+un aviso de Flow puede perderse. El workflow
+`.github/workflows/pagos-reconciliacion.yml` consulta a Flow cada 6 horas y
+aplica lo que falte. Es idempotente. Se activa creando, en Settings →
+Secrets and variables → Actions:
+- las **Variables** `PAGOS_PROVEEDOR=flow` y `FLOW_ENTORNO`;
+- los **Secrets** `DATABASE_URL`, `FLOW_API_KEY`, `FLOW_SECRET_KEY`,
+  `FLOW_PLAN_ID`, `PAGOS_SECRETO_URL`, `PAGOS_URL_PUBLICA_API`,
+  `CORREO_API_CLAVE`, `CORREO_REMITENTE` y `URL_WEB`.
+
+Para correrla a mano: `npm run pagos:reconciliar --workspace=@localcl/api`.
+
+**Boleta electrónica de cada cobro.** En la API de Flow, un *invoice*
+(«importe») es el cobro de un período de la suscripción, **no un documento
+tributario**. Su documentación no dice que Flow emita boletas por cuenta del
+comercio. Por lo tanto, la boleta la emite LocalCL, como contribuyente, por
+cada cobro aprobado:
+1. Antes del primer cobro real, quien cobra debe tener inicio de actividades
+   ante el SII y estar habilitado para emitir boleta electrónica.
+2. Por cada pago «Aprobado» del panel de administración (Pagos e
+   incidentes), emite la boleta electrónica de servicios. Puede ser con el
+   sistema gratuito del SII (sii.cl → Servicios online → Boleta electrónica)
+   o con un proveedor de facturación electrónica. Usa el monto, la fecha y el
+   N.º de orden de Flow que muestra el panel.
+3. Envíala al correo del prestador. Los términos de la suscripción lo
+   prometen (sección 8).
+
+La API todavía no emite boletas: ese paso es manual. Confirma con un contador
+el tratamiento tributario (afecto o exento de IVA) y si Flow ofrece emitir
+boletas desde su panel; no se pudo verificar en su documentación.
+
 ### 4. Preparar el esquema y los datos de prueba
 
 ```bash

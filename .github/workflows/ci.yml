@@ -89,6 +89,10 @@ jobs:
       # (tests/setup.ts lo fuerza; solo su propia prueba usa el lector
       # determinista, sin red).
       LECTURA_PROVEEDOR: ninguno
+      # NINGUNA prueba llama a Flow: el proveedor de pagos es el simulado (en
+      # memoria) y tests/setup.ts además bloquea toda petición a flow.cl. Sin
+      # credenciales de Flow en este job, a propósito.
+      PAGOS_PROVEEDOR: simulado
 
     steps:
       - name: Descargar código

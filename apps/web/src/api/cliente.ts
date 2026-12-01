@@ -475,13 +475,50 @@ export interface Plan {
   conDestacados: boolean;
 }
 
+export type EstadoSuscripcion = "ACTIVA" | "EN_GRACIA";
+
 /** «Mi plan» del prestador con sesión. */
 export interface MiPlan {
   plan: Plan;
-  suscripcion: { termino: string; origen: "MANUAL" | "PASARELA" } | null;
+  suscripcion: {
+    termino: string;
+    origen: "MANUAL" | "PASARELA";
+    /** EN_GRACIA: falló el cobro de la renovación, pero conserva el plan hasta `termino`. */
+    estado: EstadoSuscripcion;
+    /** Fin del último período pagado (solo pasarela). */
+    pagadoHasta: string | null;
+    /** false: no se renovará (la canceló, o se activó a mano). */
+    seRenueva: boolean;
+  } | null;
   serviciosQueOcupanCupo: number;
   puedeAgregarOtro: boolean;
   planes: Plan[];
+  /** Hay pasarela de pago configurada: se puede contratar en línea. */
+  pagoEnLinea: boolean;
+  /** Hay una contratación esperando que Flow confirme el pago. */
+  contratacionPendiente: boolean;
+}
+
+/** Un pago recibido, para el panel de administración. */
+export interface PagoAdmin {
+  id: string;
+  ordenExterna: string | null;
+  idCobroExterno: string;
+  monto: number;
+  moneda: string;
+  estado: "APROBADO" | "MONTO_NO_COINCIDE";
+  periodoInicio: string | null;
+  periodoTermino: string | null;
+  registradoEn: string;
+  prestador: { nombre: string; correo: string };
+}
+
+/** Un aviso de pago verificado que no cuadró. */
+export interface IncidentePago {
+  id: string;
+  tipo: "MONTO_NO_COINCIDE" | "SUSCRIPCION_INEXISTENTE" | "SUSCRIPCION_AJENA" | "COBRO_EN_SUSCRIPCION_CERRADA";
+  detalle: string;
+  registradoEn: string;
 }
 
 /** Una suscripción vigente, para el panel de administración. */
@@ -489,6 +526,9 @@ export interface SuscripcionAdmin {
   id: string;
   plan: string;
   origen: "MANUAL" | "PASARELA";
+  estado: EstadoSuscripcion;
+  /** Pasarela con la renovación vigente. */
+  seRenueva: boolean;
   inicio: string;
   termino: string;
   venceProntamente: boolean;
@@ -1117,11 +1157,50 @@ function leerSuscripcionAdmin(valor: unknown): SuscripcionAdmin | null {
     id: valor.id,
     plan: valor.plan,
     origen: valor.origen === "PASARELA" ? "PASARELA" : "MANUAL",
+    estado: valor.estado === "EN_GRACIA" ? "EN_GRACIA" : "ACTIVA",
+    seRenueva: valor.seRenueva === true,
     inicio: valor.inicio,
     termino: valor.termino,
     venceProntamente: valor.venceProntamente === true,
     prestador: { id: valor.prestador.id, nombre: valor.prestador.nombre, correo: valor.prestador.correo },
   };
+}
+
+const TIPOS_INCIDENTE = ["MONTO_NO_COINCIDE", "SUSCRIPCION_INEXISTENTE", "SUSCRIPCION_AJENA", "COBRO_EN_SUSCRIPCION_CERRADA"] as const;
+
+function leerPagoAdmin(valor: unknown): PagoAdmin | null {
+  if (
+    !esObjeto(valor) ||
+    typeof valor.id !== "string" ||
+    typeof valor.idCobroExterno !== "string" ||
+    typeof valor.monto !== "number" ||
+    typeof valor.moneda !== "string" ||
+    typeof valor.registradoEn !== "string" ||
+    !esObjeto(valor.prestador) ||
+    typeof valor.prestador.nombre !== "string" ||
+    typeof valor.prestador.correo !== "string"
+  ) {
+    return null;
+  }
+  return {
+    id: valor.id,
+    ordenExterna: typeof valor.ordenExterna === "string" ? valor.ordenExterna : null,
+    idCobroExterno: valor.idCobroExterno,
+    monto: valor.monto,
+    moneda: valor.moneda,
+    estado: valor.estado === "APROBADO" ? "APROBADO" : "MONTO_NO_COINCIDE",
+    periodoInicio: typeof valor.periodoInicio === "string" ? valor.periodoInicio : null,
+    periodoTermino: typeof valor.periodoTermino === "string" ? valor.periodoTermino : null,
+    registradoEn: valor.registradoEn,
+    prestador: { nombre: valor.prestador.nombre, correo: valor.prestador.correo },
+  };
+}
+
+function leerIncidentePago(valor: unknown): IncidentePago | null {
+  if (!esObjeto(valor) || typeof valor.id !== "string" || typeof valor.detalle !== "string" || typeof valor.registradoEn !== "string") return null;
+  const tipo = TIPOS_INCIDENTE.find((candidato) => candidato === valor.tipo);
+  if (!tipo) return null;
+  return { id: valor.id, tipo, detalle: valor.detalle, registradoEn: valor.registradoEn };
 }
 
 function leerContratacion(valor: unknown): Contratacion | null {
@@ -2444,11 +2523,58 @@ export function crearClienteApi() {
       const suscripcion = esObjeto(cuerpo.suscripcion) && typeof cuerpo.suscripcion.termino === "string" ? cuerpo.suscripcion : null;
       return {
         plan,
-        suscripcion: suscripcion ? { termino: String(suscripcion.termino), origen: suscripcion.origen === "PASARELA" ? "PASARELA" : "MANUAL" } : null,
+        suscripcion: suscripcion
+          ? {
+              termino: String(suscripcion.termino),
+              origen: suscripcion.origen === "PASARELA" ? "PASARELA" : "MANUAL",
+              estado: suscripcion.estado === "EN_GRACIA" ? "EN_GRACIA" : "ACTIVA",
+              pagadoHasta: typeof suscripcion.pagadoHasta === "string" ? suscripcion.pagadoHasta : null,
+              seRenueva: suscripcion.seRenueva === true,
+            }
+          : null,
         serviciosQueOcupanCupo: cuerpo.serviciosQueOcupanCupo,
         puedeAgregarOtro: cuerpo.puedeAgregarOtro === true,
         planes: leerLista(cuerpo.planes, leerPlan),
+        pagoEnLinea: cuerpo.pagoEnLinea === true,
+        contratacionPendiente: cuerpo.contratacionPendiente === true,
       };
+    },
+
+    /** Los términos de la suscripción premium, para leerlos antes de contratar. Públicos. */
+    async obtenerTerminosSuscripcion(): Promise<Terminos> {
+      const cuerpo = await peticion("/terminos/suscripcion");
+      if (!esObjeto(cuerpo) || typeof cuerpo.version !== "string" || typeof cuerpo.contenido !== "string") {
+        throw new ErrorApi(500, "RESPUESTA_INESPERADA", MENSAJE_GENERICO, []);
+      }
+      return { version: cuerpo.version, vigenteDesde: typeof cuerpo.vigenteDesde === "string" ? cuerpo.vigenteDesde : "", contenido: cuerpo.contenido };
+    },
+
+    /**
+     * Contrata el premium: devuelve la URL de Flow donde se registra la
+     * tarjeta. Los datos de la tarjeta se escriben allá, nunca aquí.
+     */
+    async contratarPremium(versionTerminos: string): Promise<string> {
+      const cuerpo = await peticion("/prestadores/yo/plan/contratar", {
+        metodo: "POST",
+        cuerpo: { aceptaTerminos: true, versionTerminos },
+        autenticada: true,
+      });
+      if (!esObjeto(cuerpo) || typeof cuerpo.urlPago !== "string") throw new ErrorApi(500, "RESPUESTA_INESPERADA", MENSAJE_GENERICO, []);
+      return cuerpo.urlPago;
+    },
+
+    /** El prestador cancela su suscripción: deja de renovarse y mantiene lo pagado. */
+    async cancelarMiSuscripcion(): Promise<{ mensaje: string; hasta: string | null }> {
+      const cuerpo = await peticion("/prestadores/yo/plan/cancelar", { metodo: "POST", cuerpo: {}, autenticada: true });
+      if (!esObjeto(cuerpo) || typeof cuerpo.mensaje !== "string") throw new ErrorApi(500, "RESPUESTA_INESPERADA", MENSAJE_GENERICO, []);
+      return { mensaje: cuerpo.mensaje, hasta: typeof cuerpo.hasta === "string" ? cuerpo.hasta : null };
+    },
+
+    /** Para el panel: los pagos recibidos y los incidentes. */
+    async listarPagosAdmin(): Promise<{ pagos: PagoAdmin[]; incidentes: IncidentePago[] }> {
+      const cuerpo = await peticion("/admin/pagos", { autenticada: true });
+      if (!esObjeto(cuerpo)) throw new ErrorApi(500, "RESPUESTA_INESPERADA", MENSAJE_GENERICO, []);
+      return { pagos: leerLista(cuerpo.pagos, leerPagoAdmin), incidentes: leerLista(cuerpo.incidentes, leerIncidentePago) };
     },
 
     /**

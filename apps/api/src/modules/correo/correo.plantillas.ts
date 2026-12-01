@@ -181,3 +181,96 @@ export function correoRecordatorioCita(para: string, cita: DatosCorreoCita): Cor
       FIRMA,
   };
 }
+
+// ─── Plan premium y pagos ────────────────────────────────────────────────
+// Ningún correo lleva datos de la tarjeta: nuestra API no los conoce.
+
+const fechaLarga = new Intl.DateTimeFormat("es-CL", { dateStyle: "long", timeZone: "America/Santiago" });
+const pesos = new Intl.NumberFormat("es-CL", { style: "currency", currency: "CLP", maximumFractionDigits: 0 });
+const ENLACE_MI_PLAN = () => `${env.URL_WEB}/mi/plan`;
+
+export interface DatosCorreoPago {
+  plan: string;
+  monto: number;
+  periodoInicio: Date | null;
+  periodoTermino: Date | null;
+  /** Número de orden del pago en Flow, para reclamos. */
+  orden: string | null;
+  renovacion: boolean;
+}
+
+export function correoPagoConfirmado(para: string, pago: DatosCorreoPago): CorreoSaliente {
+  const periodo =
+    pago.periodoInicio && pago.periodoTermino ? `Período: del ${fechaLarga.format(pago.periodoInicio)} al ${fechaLarga.format(pago.periodoTermino)}\n` : "";
+  return {
+    para,
+    asunto: pago.renovacion ? `Renovamos tu plan ${pago.plan} en LocalCL` : `Tu plan ${pago.plan} en LocalCL está activo`,
+    cuerpo:
+      (pago.renovacion ? `Recibimos el pago de la renovación de tu plan ${pago.plan}.\n\n` : `Recibimos tu pago y tu plan ${pago.plan} ya está activo.\n\n`) +
+      `Plan: ${pago.plan}\n` +
+      `Monto pagado: ${pesos.format(pago.monto)}\n` +
+      periodo +
+      (pago.orden ? `N.º de orden en Flow: ${pago.orden}\n` : "") +
+      "\nEl cobro lo procesó Flow. LocalCL no recibe ni guarda los datos de tu tarjeta.\n\n" +
+      "El plan se renueva solo cada mes. Puedes cancelar cuando quieras desde «Mi plan»; " +
+      "si cancelas, mantienes el plan hasta el final del período que ya pagaste:\n\n" +
+      ENLACE_MI_PLAN() +
+      FIRMA,
+  };
+}
+
+export function correoCobroFallido(para: string, datos: { plan: string; graciaHasta: Date }): CorreoSaliente {
+  return {
+    para,
+    asunto: `No pudimos cobrar la renovación de tu plan ${datos.plan}`,
+    cuerpo:
+      `Flow intentó cobrar la renovación de tu plan ${datos.plan} y el cargo no se pudo hacer ` +
+      "(por ejemplo, porque la tarjeta venció o no tenía cupo).\n\n" +
+      `No te quitamos el plan: lo mantienes hasta el ${fechaLarga.format(datos.graciaHasta)} mientras Flow reintenta el cobro.\n\n` +
+      "Si cambiaste de tarjeta, cancela y vuelve a contratar desde «Mi plan» para registrar la nueva:\n\n" +
+      ENLACE_MI_PLAN() +
+      "\n\nSi el cobro no se logra en ese plazo, tu cuenta pasa al plan gratuito. Tus servicios siguen publicados." +
+      FIRMA,
+  };
+}
+
+export function correoVencimientoProximo(para: string, datos: { plan: string; termino: Date }): CorreoSaliente {
+  return {
+    para,
+    asunto: `Tu plan ${datos.plan} termina el ${fechaLarga.format(datos.termino)}`,
+    cuerpo:
+      `Tu plan ${datos.plan} termina el ${fechaLarga.format(datos.termino)} y no se renovará.\n\n` +
+      "Después pasas al plan gratuito: tus servicios siguen publicados y visibles, pero dejas de aparecer " +
+      "en la franja de destacados y no podrás publicar servicios nuevos por sobre el límite del plan gratuito.\n\n" +
+      `Si quieres seguir con el plan, puedes contratarlo desde «Mi plan»:\n\n${ENLACE_MI_PLAN()}` +
+      FIRMA,
+  };
+}
+
+export function correoCancelacionSuscripcion(para: string, datos: { plan: string; hasta: Date | null }): CorreoSaliente {
+  return {
+    para,
+    asunto: `Cancelaste tu plan ${datos.plan} en LocalCL`,
+    cuerpo:
+      "Recibimos la cancelación de tu plan. No se te hará ningún cobro más.\n\n" +
+      (datos.hasta
+        ? `Mantienes el plan ${datos.plan} hasta el ${fechaLarga.format(datos.hasta)}, que es el final del período que ya pagaste. `
+        : `Tu plan ${datos.plan} terminó hoy. `) +
+      "Después pasas al plan gratuito: tus servicios siguen publicados y visibles.\n\n" +
+      `Puedes volver a contratar cuando quieras desde «Mi plan»:\n\n${ENLACE_MI_PLAN()}` +
+      FIRMA,
+  };
+}
+
+/** Alerta interna para los administradores. Sin datos de tarjeta (no los tenemos) ni secretos. */
+export function correoAlertaPagos(para: string, datos: { asunto: string; detalle: string }): CorreoSaliente {
+  return {
+    para,
+    asunto: `[LocalCL · pagos] ${datos.asunto}`,
+    cuerpo:
+      `${datos.detalle}\n\n` +
+      "Revisa el panel de administración (Pagos e incidentes) y el log de la API.\n\n" +
+      `${env.URL_WEB}/admin` +
+      FIRMA,
+  };
+}
