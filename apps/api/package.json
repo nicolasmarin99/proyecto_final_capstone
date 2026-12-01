@@ -17,7 +17,9 @@
     "embeddings:regenerar": "tsx src/scripts/regenerarEmbeddings.ts",
     "embeddings:regenerar:dist": "node dist/scripts/regenerarEmbeddings.js",
     "extracciones:procesar": "tsx src/scripts/procesarExtracciones.ts",
-    "extracciones:procesar:dist": "node dist/scripts/procesarExtracciones.js"
+    "extracciones:procesar:dist": "node dist/scripts/procesarExtracciones.js",
+    "citas:recordar": "tsx src/scripts/recordarCitas.ts",
+    "citas:recordar:dist": "node dist/scripts/recordarCitas.js"
   },
   "keywords": [],
   "author": "",

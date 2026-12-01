@@ -5,7 +5,7 @@ import { clasesControl, MensajeCampo, mensajeVisible } from "./MensajeCampo";
 interface Props {
   id: string;
   etiqueta: string;
-  tipo?: "text" | "email" | "password" | "tel" | "number" | "date";
+  tipo?: "text" | "email" | "password" | "tel" | "number" | "date" | "time";
   autoComplete: string;
   valor: string;
   alCambiar(valor: string): void;

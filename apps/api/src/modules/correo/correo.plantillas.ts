@@ -89,3 +89,95 @@ export function correoContrasenaCambiada(para: string): CorreoSaliente {
       FIRMA,
   };
 }
+
+// ─── Agenda ──────────────────────────────────────────────────────────────
+//
+// Los correos de la agenda no llevan tokens: el enlace abre la cita en la
+// cuenta de quien la recibe, y para verla hay que iniciar sesión. Del otro
+// solo va el nombre con que lo conoce en LocalCL (el del prestador, o el de
+// pila del cliente): nunca su correo ni su teléfono.
+
+/** Los datos de una cita que van en un correo, ya en hora de Chile. */
+export interface DatosCorreoCita {
+  citaId: string;
+  /** Quien hizo la acción, como lo ve el destinatario. */
+  otraParte: string;
+  servicio: string;
+  /** «martes, 15 de junio de 2027, 10:30» (textoCitaChile). */
+  cuando: string;
+}
+
+function enlaceCita(citaId: string): string {
+  return `${env.URL_WEB}/agenda?cita=${encodeURIComponent(citaId)}`;
+}
+
+export function correoCitaPropuesta(para: string, cita: DatosCorreoCita): CorreoSaliente {
+  return {
+    para,
+    asunto: `${cita.otraParte} registró una cita contigo en LocalCL`,
+    cuerpo:
+      `${cita.otraParte} registró en LocalCL la cita que acordaron:\n\n` +
+      `Servicio: ${cita.servicio}\n` +
+      `Fecha y hora: ${cita.cuando} (hora de Chile)\n\n` +
+      "Confírmala o recházala desde tu agenda:\n\n" +
+      `${enlaceCita(cita.citaId)}\n\n` +
+      "Si la fecha no es la que acordaron, recházala y pónganse de acuerdo de nuevo por WhatsApp." +
+      FIRMA,
+  };
+}
+
+export function correoCitaConfirmada(para: string, cita: DatosCorreoCita): CorreoSaliente {
+  return {
+    para,
+    asunto: `${cita.otraParte} confirmó la cita del ${cita.cuando}`,
+    cuerpo:
+      `${cita.otraParte} confirmó la cita:\n\n` +
+      `Servicio: ${cita.servicio}\n` +
+      `Fecha y hora: ${cita.cuando} (hora de Chile)\n\n` +
+      `Puedes verla en tu agenda:\n\n${enlaceCita(cita.citaId)}` +
+      FIRMA,
+  };
+}
+
+export function correoCitaRechazada(para: string, cita: DatosCorreoCita, motivo: string | null): CorreoSaliente {
+  return {
+    para,
+    asunto: `${cita.otraParte} rechazó la cita del ${cita.cuando}`,
+    cuerpo:
+      `${cita.otraParte} rechazó la cita que registraste:\n\n` +
+      `Servicio: ${cita.servicio}\n` +
+      `Fecha y hora: ${cita.cuando} (hora de Chile)\n` +
+      (motivo ? `Motivo: ${motivo}\n` : "") +
+      "\nSi todavía quieren hacer el trabajo, acuerden otra fecha por WhatsApp y vuelve a registrarla en LocalCL:\n\n" +
+      enlaceCita(cita.citaId) +
+      FIRMA,
+  };
+}
+
+export function correoCitaCancelada(para: string, cita: DatosCorreoCita, motivo: string): CorreoSaliente {
+  return {
+    para,
+    asunto: `${cita.otraParte} canceló la cita del ${cita.cuando}`,
+    cuerpo:
+      `${cita.otraParte} canceló la cita:\n\n` +
+      `Servicio: ${cita.servicio}\n` +
+      `Fecha y hora: ${cita.cuando} (hora de Chile)\n` +
+      `Motivo: ${motivo}\n\n` +
+      `La cancelación es definitiva. Puedes verla en tu agenda:\n\n${enlaceCita(cita.citaId)}` +
+      FIRMA,
+  };
+}
+
+export function correoRecordatorioCita(para: string, cita: DatosCorreoCita): CorreoSaliente {
+  return {
+    para,
+    asunto: `Recordatorio: mañana tienes una cita con ${cita.otraParte}`,
+    cuerpo:
+      `Te recordamos la cita de mañana con ${cita.otraParte}:\n\n` +
+      `Servicio: ${cita.servicio}\n` +
+      `Fecha y hora: ${cita.cuando} (hora de Chile)\n\n` +
+      "Si no podrás asistir, cancélala desde tu agenda para que la otra persona lo sepa:\n\n" +
+      enlaceCita(cita.citaId) +
+      FIRMA,
+  };
+}

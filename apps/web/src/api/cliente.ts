@@ -1,4 +1,6 @@
 import {
+  ESTADOS_CITA,
+  type EstadoCita,
   MOTIVOS_OBJECION,
   MOTIVOS_REPORTE_FOTO,
   type MotivoObjecion,
@@ -408,6 +410,59 @@ export interface ContratacionesEnServicio {
   puedeRegistrar: boolean;
   motivo: "PROPIO" | "SIN_CONTACTO" | null;
   contrataciones: Contratacion[];
+}
+
+/**
+ * Una cita de la agenda, vista desde la parte que es quien tiene la sesión.
+ * `inicio` es un instante en UTC (ISO): se muestra en hora de Chile con
+ * las funciones de @localcl/shared (textoCitaChile, partesHoraChile).
+ */
+export interface Cita {
+  id: string;
+  inicio: string;
+  duracionMinutos: number | null;
+  estado: EstadoCita;
+  nota: string | null;
+  miParte: "CLIENTE" | "PRESTADOR";
+  propuestaPorMi: boolean;
+  puedoResponder: boolean;
+  puedoCancelar: boolean;
+  otraParte: { nombre: string };
+  servicio: { id: string; titulo: string };
+  motivoRechazo: string | null;
+  cancelacion: { porMi: boolean; en: string; motivo: string } | null;
+}
+
+/** Una cita y, si quien mira puede confirmarla, sus otras citas confirmadas que se superponen. */
+export interface DetalleCita {
+  cita: Cita;
+  choques: Cita[];
+}
+
+/** Para la página de un servicio: si quien mira puede proponer una cita. */
+export interface CitaEnServicio {
+  puedeProponer: boolean;
+  motivo: "PROPIO" | "SIN_CONTACTO" | "PROPUESTA_ABIERTA" | null;
+  propuestaAbierta: Cita | null;
+}
+
+/** Alguien que contactó al prestador: con quién puede agendar. */
+export interface ContactoAgenda {
+  clienteId: string;
+  nombre: string;
+  servicio: { id: string; titulo: string } | null;
+  contactadoEn: string;
+}
+
+export interface DatosProponerCita {
+  servicioId: string;
+  /** Solo cuando propone el prestador: con quién. */
+  clienteId?: string;
+  /** «AAAA-MM-DD» y «HH:mm», en hora de Chile. */
+  fecha: string;
+  hora: string;
+  duracionMinutos: number | null;
+  nota: string | null;
 }
 
 /** Una valoración que recibió el prestador, con su objeción y, si se ocultó, el motivo. */
@@ -948,6 +1003,59 @@ function leerValoracionPublica(valor: unknown): ValoracionPublica | null {
 
 function leerServicioValorado(valor: unknown): ServicioValorado | null {
   return esObjeto(valor) && typeof valor.id === "string" && typeof valor.titulo === "string" ? { id: valor.id, titulo: valor.titulo } : null;
+}
+
+const ESTADOS_DE_CITA: readonly string[] = ESTADOS_CITA;
+
+function esEstadoCita(valor: unknown): valor is EstadoCita {
+  return typeof valor === "string" && ESTADOS_DE_CITA.includes(valor);
+}
+
+function leerCita(valor: unknown): Cita | null {
+  if (
+    !esObjeto(valor) ||
+    typeof valor.id !== "string" ||
+    typeof valor.inicio !== "string" ||
+    !esEstadoCita(valor.estado) ||
+    !esObjeto(valor.otraParte) ||
+    typeof valor.otraParte.nombre !== "string" ||
+    !esObjeto(valor.servicio) ||
+    typeof valor.servicio.id !== "string" ||
+    typeof valor.servicio.titulo !== "string"
+  ) {
+    return null;
+  }
+  const cancelacion = valor.cancelacion;
+  return {
+    id: valor.id,
+    inicio: valor.inicio,
+    duracionMinutos: typeof valor.duracionMinutos === "number" ? valor.duracionMinutos : null,
+    estado: valor.estado,
+    nota: typeof valor.nota === "string" ? valor.nota : null,
+    miParte: valor.miParte === "PRESTADOR" ? "PRESTADOR" : "CLIENTE",
+    propuestaPorMi: valor.propuestaPorMi === true,
+    puedoResponder: valor.puedoResponder === true,
+    puedoCancelar: valor.puedoCancelar === true,
+    otraParte: { nombre: valor.otraParte.nombre },
+    servicio: { id: valor.servicio.id, titulo: valor.servicio.titulo },
+    motivoRechazo: typeof valor.motivoRechazo === "string" ? valor.motivoRechazo : null,
+    cancelacion:
+      esObjeto(cancelacion) && typeof cancelacion.en === "string" && typeof cancelacion.motivo === "string"
+        ? { porMi: cancelacion.porMi === true, en: cancelacion.en, motivo: cancelacion.motivo }
+        : null,
+  };
+}
+
+function leerDetalleCita(cuerpo: unknown): DetalleCita {
+  const cita = esObjeto(cuerpo) ? leerCita(cuerpo.cita) : null;
+  if (!esObjeto(cuerpo) || !cita) throw new ErrorApi(500, "RESPUESTA_INESPERADA", MENSAJE_GENERICO, []);
+  return { cita, choques: leerLista(cuerpo.choques, leerCita) };
+}
+
+function leerContactoAgenda(valor: unknown): ContactoAgenda | null {
+  if (!esObjeto(valor) || typeof valor.clienteId !== "string" || typeof valor.nombre !== "string" || typeof valor.contactadoEn !== "string") return null;
+  const servicio = esObjeto(valor.servicio) && typeof valor.servicio.id === "string" && typeof valor.servicio.titulo === "string" ? { id: valor.servicio.id, titulo: valor.servicio.titulo } : null;
+  return { clienteId: valor.clienteId, nombre: valor.nombre, servicio, contactadoEn: valor.contactadoEn };
 }
 
 function leerContratacion(valor: unknown): Contratacion | null {
@@ -2279,6 +2387,56 @@ export function crearClienteApi() {
         incluyeRelacionados: cuerpo.incluyeRelacionados === true,
         sugerencias: leerLista(cuerpo.sugerencias, leerCategoria),
       };
+    },
+
+    /** La agenda de la cuenta: las citas en que es cliente o prestador. */
+    async listarCitas(): Promise<Cita[]> {
+      const cuerpo = await peticion("/citas", { autenticada: true });
+      if (!esObjeto(cuerpo)) throw new ErrorApi(500, "RESPUESTA_INESPERADA", MENSAJE_GENERICO, []);
+      return leerLista(cuerpo.citas, leerCita);
+    },
+
+    /** Una cita, con los choques de horario de quien puede confirmarla. */
+    async obtenerCita(id: string): Promise<DetalleCita> {
+      return leerDetalleCita(await peticion(`/citas/${encodeURIComponent(id)}`, { autenticada: true }));
+    },
+
+    /** Registra la fecha que ya acordaron. Quién propone y el estado los fija el servidor. */
+    async proponerCita(datos: DatosProponerCita): Promise<Cita> {
+      const cuerpo = await peticion("/citas", { metodo: "POST", cuerpo: datos, autenticada: true });
+      const cita = esObjeto(cuerpo) ? leerCita(cuerpo.cita) : null;
+      if (!cita) throw new ErrorApi(500, "RESPUESTA_INESPERADA", MENSAJE_GENERICO, []);
+      return cita;
+    },
+
+    async confirmarCita(id: string): Promise<DetalleCita> {
+      return leerDetalleCita(await peticion(`/citas/${encodeURIComponent(id)}/confirmar`, { metodo: "POST", autenticada: true }));
+    },
+
+    async rechazarCita(id: string, motivo: string | null): Promise<Cita> {
+      return leerDetalleCita(await peticion(`/citas/${encodeURIComponent(id)}/rechazar`, { metodo: "POST", cuerpo: { motivo }, autenticada: true })).cita;
+    },
+
+    async cancelarCita(id: string, motivo: string): Promise<Cita> {
+      return leerDetalleCita(await peticion(`/citas/${encodeURIComponent(id)}/cancelar`, { metodo: "POST", cuerpo: { motivo }, autenticada: true })).cita;
+    },
+
+    async citaEnServicio(servicioId: string): Promise<CitaEnServicio> {
+      const cuerpo = await peticion(`/citas/servicio/${encodeURIComponent(servicioId)}`, { autenticada: true });
+      if (!esObjeto(cuerpo)) throw new ErrorApi(500, "RESPUESTA_INESPERADA", MENSAJE_GENERICO, []);
+      const motivo = cuerpo.motivo;
+      return {
+        puedeProponer: cuerpo.puedeProponer === true,
+        motivo: motivo === "PROPIO" || motivo === "SIN_CONTACTO" || motivo === "PROPUESTA_ABIERTA" ? motivo : null,
+        propuestaAbierta: leerCita(cuerpo.propuestaAbierta),
+      };
+    },
+
+    /** Quienes contactaron al prestador con sesión: con quién puede agendar. */
+    async contactosParaAgendar(): Promise<ContactoAgenda[]> {
+      const cuerpo = await peticion("/citas/contactos", { autenticada: true });
+      if (!esObjeto(cuerpo)) throw new ErrorApi(500, "RESPUESTA_INESPERADA", MENSAJE_GENERICO, []);
+      return leerLista(cuerpo.contactos, leerContactoAgenda);
     },
 
     /** Los servicios que la cuenta registró como contratados: solo los propios. */

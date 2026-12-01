@@ -6,6 +6,7 @@ import PaginaAceptarTerminos from "./paginas/AceptarTerminos";
 import PaginaTerminos from "./paginas/Terminos";
 import { RutaProtegida } from "./componentes/RutaProtegida";
 import PaginaAdmin from "./paginas/Admin";
+import PaginaAgenda from "./paginas/Agenda";
 import PaginaBuscar from "./paginas/Buscar";
 import PaginaCambiarContrasena from "./paginas/CambiarContrasena";
 import PaginaEstado from "./paginas/Estado";
@@ -90,6 +91,15 @@ export default function App() {
             <Route path="servicios/nuevo" element={<PaginaEditorServicio />} />
             <Route path="servicios/:id/editar" element={<PaginaEditorServicio />} />
           </Route>
+          {/* Mi agenda: la misma ruta para clientes y prestadores; la API decide qué ve cada uno. */}
+          <Route
+            path="/agenda"
+            element={
+              <RutaProtegida roles={["CLIENTE", "PRESTADOR"]}>
+                <PaginaAgenda />
+              </RutaProtegida>
+            }
+          />
           {/* Dirección anterior: hay enlaces y marcadores que todavía la usan. */}
           <Route path="/perfil-prestador" element={<Navigate to="/mi/perfil" replace />} />
           <Route

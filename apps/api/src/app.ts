@@ -10,6 +10,7 @@ import { env } from "./env.js";
 import { prisma } from "./db.js";
 import { rutasAdmin } from "./modules/admin/admin.routes.js";
 import { rutasAuth } from "./modules/auth/auth.routes.js";
+import { rutasCitas } from "./modules/citas/citas.routes.js";
 import { rutasContrataciones } from "./modules/contrataciones/contrataciones.routes.js";
 import {
   rutasCatalogoCertificaciones,
@@ -58,6 +59,8 @@ app.use("/prestadores/yo/valoraciones", rutasValoracionesRecibidas);
 app.use("/valoraciones", rutasValoraciones);
 // El historial privado de servicios contratados: solo las filas propias.
 app.use("/contrataciones", rutasContrataciones);
+// La agenda: citas acordadas por WhatsApp, registradas por cliente y prestador.
+app.use("/citas", rutasCitas);
 // La foto de perfil propia (cualquier rol) y los reportes sobre la de otros.
 app.use("/cuenta/foto", rutasMiFoto);
 app.use("/fotos-perfil", rutasFotosPerfil);
