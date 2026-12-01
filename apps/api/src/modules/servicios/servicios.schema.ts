@@ -176,3 +176,13 @@ export const esquemaBusqueda = z.object({
 });
 
 export type FiltrosBusqueda = z.infer<typeof esquemaBusqueda>;
+
+/**
+ * GET /servicios/destacados — los mismos filtros que la búsqueda (sin orden
+ * ni página: los destacados no se paginan) y dónde se muestran.
+ */
+export const esquemaDestacados = esquemaBusqueda.pick({ q: true, categoria: true, comuna: true, precioMax: true }).extend({
+  lugar: z.enum(["portada", "busqueda"], { error: "El lugar debe ser portada o busqueda." }).default("busqueda"),
+});
+
+export type FiltrosDestacados = z.infer<typeof esquemaDestacados>;

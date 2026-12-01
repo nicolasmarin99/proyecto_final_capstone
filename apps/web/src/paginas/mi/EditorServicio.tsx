@@ -6,6 +6,7 @@ import { CompletarPerfilPrimero, SeccionArea } from "../../componentes/AreaPrest
 import { mensajeGuardado } from "../../componentes/FilaServicio";
 import { FormularioServicio } from "../../componentes/FormularioServicio";
 import { GestorImagenes } from "../../componentes/GestorImagenes";
+import { AvisoLimitePlan } from "../../componentes/AvisoLimitePlan";
 import { useEstadoPrestador } from "../../prestador/ContextoPrestador";
 
 /**
@@ -29,6 +30,7 @@ export default function PaginaEditorServicio() {
   const [enviando, setEnviando] = useState(false);
   const [erroresApi, setErroresApi] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
+  const [limite, setLimite] = useState<string | null>(null);
   // Fotos elegidas para un servicio nuevo: se suben recién cuando el servicio existe.
   const [pendientes, setPendientes] = useState<File[]>([]);
 
@@ -60,6 +62,7 @@ export default function PaginaEditorServicio() {
     setEnviando(true);
     setErroresApi({});
     setError(null);
+    setLimite(null);
 
     try {
       const resultado = servicio ? await cliente.editarServicio(servicio.id, datos) : await cliente.crearServicio(datos);
@@ -81,7 +84,10 @@ export default function PaginaEditorServicio() {
           : ` ${fallidas === 1 ? "Una foto no se pudo subir" : `${fallidas} fotos no se pudieron subir`}: puedes agregarlas al editarlo.`;
       navegar("/mi/servicios", { state: { mensaje: mensajeGuardado(resultado.servicio, datos.estado === "PUBLICADO") + aviso } });
     } catch (causa) {
-      if (causa instanceof ErrorApi && causa.codigo === "DATOS_INVALIDOS") {
+      if (causa instanceof ErrorApi && causa.codigo === "LIMITE_DE_PLAN") {
+        // No es un error del formulario: se explica la situación y qué ofrece Premium.
+        setLimite(causa.message);
+      } else if (causa instanceof ErrorApi && causa.codigo === "DATOS_INVALIDOS") {
         setErroresApi(Object.fromEntries(causa.detalles.map((detalle) => [detalle.campo, detalle.mensaje])));
       } else {
         setError(causa instanceof ErrorApi ? causa.message : "No fue posible guardar el servicio.");
@@ -95,6 +101,7 @@ export default function PaginaEditorServicio() {
       titulo={editando ? "Editar servicio" : "Publicar servicio"}
       bajada={editando ? undefined : "Cuenta qué haces y cuánto cobras. Puedes cambiarlo cuando quieras."}
     >
+      {limite && <AvisoLimitePlan mensaje={limite} cliente={cliente} />}
       {error && (
         <p role="alert" className="mt-5 rounded-chico border border-error-700/20 bg-error-50 px-4 py-3 text-sm font-medium text-error-700">
           {error}

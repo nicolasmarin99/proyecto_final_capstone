@@ -31,6 +31,9 @@ export interface FilaBusqueda {
   total: number;
 }
 
+/** Lo que necesita una tarjeta de resultado (la usan también los destacados). */
+export type FilaTarjeta = Omit<FilaBusqueda, "porTexto" | "porSignificado" | "total">;
+
 export interface ParametrosBusqueda {
   /** tsquery ya armada por el servicio («gasfiter:* & domicilio:*»), o null sin texto. */
   consulta: string | null;

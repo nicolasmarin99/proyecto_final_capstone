@@ -1,6 +1,6 @@
 import { prisma } from "../../db.js";
 import { seleccionFotoVigente } from "../fotos-perfil/fotos-perfil.repository.js";
-import type { EstadoServicio, UnidadPrecio } from "../../generated/prisma/client.js";
+import type { EstadoServicio, Prisma, UnidadPrecio } from "../../generated/prisma/client.js";
 import { seleccionImagen } from "../imagenes/imagenes.repository.js";
 
 /** Lo que ve el dueño de su servicio. */
@@ -58,8 +58,21 @@ export async function listarCategoriasActivas() {
   });
 }
 
-export async function crearServicio(prestadorId: string, campos: CamposServicio) {
-  return prisma.servicio.create({ data: { prestadorId, ...campos }, select: seleccionServicio });
+/**
+ * Crea el servicio en una transacción, después de `antes`: ahí corre la
+ * verificación del límite del plan (planes.service, exigirCupoParaServicioNuevo),
+ * que bloquea el perfil y cuenta dentro de la MISMA transacción. Si `antes`
+ * lanza, no se crea nada.
+ */
+export async function crearServicio(
+  prestadorId: string,
+  campos: CamposServicio,
+  antes: (tx: Prisma.TransactionClient) => Promise<void> = async () => undefined,
+) {
+  return prisma.$transaction(async (tx) => {
+    await antes(tx);
+    return tx.servicio.create({ data: { prestadorId, ...campos }, select: seleccionServicio });
+  });
 }
 
 /** Solo lo que hace falta para revisar quién es el dueño. */

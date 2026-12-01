@@ -863,6 +863,75 @@ async function sembrarCitas(): Promise<number> {
   return creadas;
 }
 
+interface SuscripcionDemo {
+  prestador: string;
+  /** Vigente: días que le quedan. Vencida: días desde que venció (negativo). */
+  diasHastaTermino: number;
+  motivo: string;
+}
+
+/**
+ * Planes de demostración. Los prestadores que no aparecen aquí están en el
+ * plan Gratuito (sin filas). Para mostrar cada caso:
+ * - Carolina: Premium vigente por un año → aparece en destacados.
+ * - Valentina: Premium que vence en 4 días → destacada en el panel.
+ * - Jorge: Premium VENCIDO → volvió a Gratuito; conserva sus servicios.
+ * - Pedro: Gratuito con 3 servicios (más que el límite de 2): los conserva
+ *   todos visibles, pero no puede crear un cuarto.
+ *
+ * Las suscripciones y su bitácora no se borran (la bitácora es de solo
+ * inserción): se crean solo si faltan. Una vigente se crea si el prestador
+ * no tiene una vigente; una vencida, si no tiene ninguna.
+ */
+const SUSCRIPCIONES_DEMO: SuscripcionDemo[] = [
+  { prestador: "demo.carolina@localcl.cl", diasHastaTermino: 365, motivo: "Demostración: plan Premium vigente." },
+  { prestador: "demo.valentina@localcl.cl", diasHastaTermino: 4, motivo: "Demostración: plan Premium por vencer." },
+  { prestador: "demo.jorge@localcl.cl", diasHastaTermino: -5, motivo: "Demostración: plan Premium ya vencido." },
+];
+
+async function sembrarSuscripciones(): Promise<number> {
+  const premium = await prisma.plan.findUnique({ where: { codigo: "PREMIUM" }, select: { id: true } });
+  if (!premium) {
+    console.log("Sin el plan PREMIUM (corre seed:maestros): se omiten las suscripciones de demostración.");
+    return 0;
+  }
+  // Quién las activó: el administrador de demostración, si existe.
+  const administrador = await prisma.usuario.findUnique({ where: { correo: "admin@localcl.cl" }, select: { id: true } });
+  const ahora = Date.now();
+  let creadas = 0;
+  for (const demo of SUSCRIPCIONES_DEMO) {
+    const usuario = await prisma.usuario.findUnique({ where: { correo: demo.prestador }, select: { id: true } });
+    if (!usuario) continue;
+    const vencida = demo.diasHastaTermino < 0;
+    const existente = await prisma.suscripcion.findFirst({
+      where: vencida ? { usuarioId: usuario.id } : { usuarioId: usuario.id, estado: "ACTIVA", termino: { gt: new Date() } },
+      select: { id: true },
+    });
+    if (existente) continue;
+
+    const termino = new Date(ahora + demo.diasHastaTermino * 24 * HORA);
+    const inicio = new Date(termino.getTime() - (vencida ? 60 : Math.max(demo.diasHastaTermino, 30)) * 24 * HORA);
+    await prisma.suscripcion.create({
+      data: {
+        usuarioId: usuario.id,
+        planId: premium.id,
+        estado: vencida ? "VENCIDA" : "ACTIVA",
+        origen: "MANUAL",
+        inicio: new Date(Math.min(inicio.getTime(), ahora)),
+        termino,
+        eventos: {
+          create: [
+            { tipo: "ACTIVACION", autorId: administrador?.id ?? null, motivo: demo.motivo, creadoEn: new Date(Math.min(inicio.getTime(), ahora)) },
+            ...(vencida ? [{ tipo: "VENCIMIENTO" as const, autorId: null, motivo: "Llegó la fecha de término.", creadoEn: termino }] : []),
+          ],
+        },
+      },
+    });
+    creadas += 1;
+  }
+  return creadas;
+}
+
 async function main() {
   const hashContrasena = await hash(CONTRASENA);
   let servicios = 0;
@@ -974,6 +1043,7 @@ async function main() {
   // Después de las valoraciones: necesita los contactos que ellas siembran.
   const contrataciones = await sembrarContrataciones();
   const citas = await sembrarCitas();
+  const suscripciones = await sembrarSuscripciones();
 
   // Se vectorizan, en lotes, los servicios nuevos o cuyo texto cambió (los
   // demás conservan su vector), con el proveedor de EMBEDDINGS_PROVEEDOR. Si
@@ -986,7 +1056,7 @@ async function main() {
   );
 
   console.log(
-    `${PRESTADORES.length} prestadores, ${servicios} servicios, ${fotos} fotos, ${reportes} reportes, ${valoraciones} valoraciones nuevas, ${contrataciones} servicios contratados y ${citas} citas de demostración listos`,
+    `${PRESTADORES.length} prestadores, ${servicios} servicios, ${fotos} fotos, ${reportes} reportes, ${valoraciones} valoraciones nuevas, ${contrataciones} servicios contratados, ${citas} citas y ${suscripciones} suscripciones nuevas de demostración listos`,
   );
   if (fotos === 0) {
     console.log(`Sin fotos: copia archivos JPG, PNG o WEBP en ${CARPETA_FOTOS} (ver su README.md) y vuelve a correr el seed.`);

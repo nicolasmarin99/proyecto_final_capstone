@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { PRECIO_MAXIMO, type OrdenBusqueda } from "@localcl/shared";
-import { ErrorApi, type Categoria, type Comuna, type FiltrosBusqueda, type PaginaBusqueda } from "../api/cliente";
+import { ErrorApi, type Categoria, type Comuna, type FiltrosBusqueda, type PaginaBusqueda, type ResultadoBusqueda } from "../api/cliente";
 import { useAuth } from "../auth/ContextoAuth";
 import { Boton, clasesBoton } from "../componentes/Boton";
 import { CampoSelector } from "../componentes/CampoSelector";
@@ -11,6 +11,7 @@ import { Contenedor } from "../componentes/landing/Contenedor";
 import { Footer } from "../componentes/landing/Footer";
 import { SelectorComuna } from "../componentes/SelectorComuna";
 import { TarjetaResultado } from "../componentes/TarjetaResultado";
+import { FranjaDestacados } from "../componentes/FranjaDestacados";
 import { hayFiltros, leerFiltros, rutaBuscar, sinFiltro } from "../servicios/filtrosBusqueda";
 
 type Estado = { tipo: "cargando" } | { tipo: "listo"; datos: PaginaBusqueda } | { tipo: "error"; mensaje: string };
@@ -385,6 +386,7 @@ export default function PaginaBuscar() {
   const filtros = leerFiltros(parametros);
 
   const [estado, setEstado] = useState<Estado>({ tipo: "cargando" });
+  const [destacados, setDestacados] = useState<ResultadoBusqueda[]>([]);
   const [intento, setIntento] = useState(0);
   const [comunas, setComunas] = useState<Comuna[]>([]);
   const [cargandoComunas, setCargandoComunas] = useState(true);
@@ -423,6 +425,24 @@ export default function PaginaBuscar() {
     };
   }, [cliente, clave, intento]);
 
+  // La franja de destacados: otra consulta, con los mismos filtros. No toca
+  // el orden de los resultados. Si falla o no hay, no se muestra.
+  useEffect(() => {
+    let cancelado = false;
+    const { q, categoria, comuna, precioMax } = leerFiltros(new URLSearchParams(clave));
+    cliente
+      .obtenerDestacados({ q, categoria, comuna, precioMax }, "busqueda")
+      .then((lista) => {
+        if (!cancelado) setDestacados(lista);
+      })
+      .catch(() => {
+        if (!cancelado) setDestacados([]);
+      });
+    return () => {
+      cancelado = true;
+    };
+  }, [cliente, clave]);
+
   useEffect(() => {
     if (estado.tipo !== "listo" || !enfocarResultados.current) return;
     enfocarResultados.current = false;
@@ -450,6 +470,13 @@ export default function PaginaBuscar() {
             categorias={categorias}
             cargandoComunas={cargandoComunas}
           />
+
+          {/* Separada de los resultados y rotulada: es publicidad. */}
+          {destacados.length > 0 && (
+            <div className="mt-8">
+              <FranjaDestacados destacados={destacados} lugar="busqueda" />
+            </div>
+          )}
 
           <section aria-labelledby="titulo-resultados" className="mt-8">
             <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

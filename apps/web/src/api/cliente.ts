@@ -465,6 +465,36 @@ export interface DatosProponerCita {
   nota: string | null;
 }
 
+/** Un plan para prestadores. El precio y el límite vienen de la API (son datos, no constantes). */
+export interface Plan {
+  codigo: string;
+  nombre: string;
+  precioMensual: number;
+  /** null: ilimitado. */
+  limiteServicios: number | null;
+  conDestacados: boolean;
+}
+
+/** «Mi plan» del prestador con sesión. */
+export interface MiPlan {
+  plan: Plan;
+  suscripcion: { termino: string; origen: "MANUAL" | "PASARELA" } | null;
+  serviciosQueOcupanCupo: number;
+  puedeAgregarOtro: boolean;
+  planes: Plan[];
+}
+
+/** Una suscripción vigente, para el panel de administración. */
+export interface SuscripcionAdmin {
+  id: string;
+  plan: string;
+  origen: "MANUAL" | "PASARELA";
+  inicio: string;
+  termino: string;
+  venceProntamente: boolean;
+  prestador: { id: string; nombre: string; correo: string };
+}
+
 /** Una valoración que recibió el prestador, con su objeción y, si se ocultó, el motivo. */
 export interface ValoracionRecibida {
   id: string;
@@ -1056,6 +1086,42 @@ function leerContactoAgenda(valor: unknown): ContactoAgenda | null {
   if (!esObjeto(valor) || typeof valor.clienteId !== "string" || typeof valor.nombre !== "string" || typeof valor.contactadoEn !== "string") return null;
   const servicio = esObjeto(valor.servicio) && typeof valor.servicio.id === "string" && typeof valor.servicio.titulo === "string" ? { id: valor.servicio.id, titulo: valor.servicio.titulo } : null;
   return { clienteId: valor.clienteId, nombre: valor.nombre, servicio, contactadoEn: valor.contactadoEn };
+}
+
+function leerPlan(valor: unknown): Plan | null {
+  if (!esObjeto(valor) || typeof valor.codigo !== "string" || typeof valor.nombre !== "string" || typeof valor.precioMensual !== "number") return null;
+  return {
+    codigo: valor.codigo,
+    nombre: valor.nombre,
+    precioMensual: valor.precioMensual,
+    limiteServicios: typeof valor.limiteServicios === "number" ? valor.limiteServicios : null,
+    conDestacados: valor.conDestacados === true,
+  };
+}
+
+function leerSuscripcionAdmin(valor: unknown): SuscripcionAdmin | null {
+  if (
+    !esObjeto(valor) ||
+    typeof valor.id !== "string" ||
+    typeof valor.plan !== "string" ||
+    typeof valor.inicio !== "string" ||
+    typeof valor.termino !== "string" ||
+    !esObjeto(valor.prestador) ||
+    typeof valor.prestador.id !== "string" ||
+    typeof valor.prestador.nombre !== "string" ||
+    typeof valor.prestador.correo !== "string"
+  ) {
+    return null;
+  }
+  return {
+    id: valor.id,
+    plan: valor.plan,
+    origen: valor.origen === "PASARELA" ? "PASARELA" : "MANUAL",
+    inicio: valor.inicio,
+    termino: valor.termino,
+    venceProntamente: valor.venceProntamente === true,
+    prestador: { id: valor.prestador.id, nombre: valor.prestador.nombre, correo: valor.prestador.correo },
+  };
 }
 
 function leerContratacion(valor: unknown): Contratacion | null {
@@ -2368,6 +2434,49 @@ export function crearClienteApi() {
     /** El prestador objeta una valoración recibida. No la oculta: la manda a revisión. */
     async objetarValoracion(valoracionId: string, datos: { motivo: MotivoObjecion; comentario: string | null }): Promise<void> {
       await peticion(`/valoraciones/${encodeURIComponent(valoracionId)}/objecion`, { metodo: "POST", cuerpo: datos, autenticada: true });
+    },
+
+    /** El plan del prestador con sesión, cuántos servicios usa y la comparación de planes. */
+    async obtenerMiPlan(): Promise<MiPlan> {
+      const cuerpo = await peticion("/prestadores/yo/plan", { autenticada: true });
+      const plan = esObjeto(cuerpo) ? leerPlan(cuerpo.plan) : null;
+      if (!esObjeto(cuerpo) || !plan || typeof cuerpo.serviciosQueOcupanCupo !== "number") throw new ErrorApi(500, "RESPUESTA_INESPERADA", MENSAJE_GENERICO, []);
+      const suscripcion = esObjeto(cuerpo.suscripcion) && typeof cuerpo.suscripcion.termino === "string" ? cuerpo.suscripcion : null;
+      return {
+        plan,
+        suscripcion: suscripcion ? { termino: String(suscripcion.termino), origen: suscripcion.origen === "PASARELA" ? "PASARELA" : "MANUAL" } : null,
+        serviciosQueOcupanCupo: cuerpo.serviciosQueOcupanCupo,
+        puedeAgregarOtro: cuerpo.puedeAgregarOtro === true,
+        planes: leerLista(cuerpo.planes, leerPlan),
+      };
+    },
+
+    /**
+     * La franja de destacados: aparte de los resultados, que no cambian de
+     * orden. En la portada, hasta 6; en la búsqueda, hasta 3 que coincidan
+     * con los filtros. Pública.
+     */
+    async obtenerDestacados(filtros: Pick<FiltrosBusqueda, "q" | "categoria" | "comuna" | "precioMax">, lugar: "portada" | "busqueda"): Promise<ResultadoBusqueda[]> {
+      const parametros = parametrosBusqueda(filtros);
+      parametros.set("lugar", lugar);
+      const cuerpo = await peticion(`/servicios/destacados?${parametros.toString()}`);
+      if (!esObjeto(cuerpo)) throw new ErrorApi(500, "RESPUESTA_INESPERADA", MENSAJE_GENERICO, []);
+      return leerLista(cuerpo.destacados, leerResultadoBusqueda);
+    },
+
+    async listarSuscripcionesVigentes(): Promise<SuscripcionAdmin[]> {
+      const cuerpo = await peticion("/admin/suscripciones", { autenticada: true });
+      if (!esObjeto(cuerpo)) throw new ErrorApi(500, "RESPUESTA_INESPERADA", MENSAJE_GENERICO, []);
+      return leerLista(cuerpo.suscripciones, leerSuscripcionAdmin);
+    },
+
+    /** Un administrador activa el premium a un prestador. Plan, origen y fechas los fija el servidor. */
+    async activarPremium(datos: { correo: string; meses: number; motivo: string }): Promise<void> {
+      await peticion("/admin/suscripciones", { metodo: "POST", cuerpo: datos, autenticada: true });
+    },
+
+    async cancelarSuscripcion(id: string, motivo: string): Promise<void> {
+      await peticion(`/admin/suscripciones/${encodeURIComponent(id)}/cancelar`, { metodo: "POST", cuerpo: { motivo }, autenticada: true });
     },
 
     /** Búsqueda pública: sin sesión, solo servicios publicados de prestadores verificados. */

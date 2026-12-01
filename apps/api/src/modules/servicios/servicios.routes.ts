@@ -11,6 +11,7 @@ import {
   crearServicio,
   editarServicio,
   eliminarServicio,
+  servicioDestacados,
   listarCategorias,
   misServicios,
   servicioPublico,
@@ -25,6 +26,8 @@ const prestadorVerificado = [autenticar, autorizar(Rol.PRESTADOR), exigirCorreoV
 rutasServicios.get("/mios", autenticar, autorizar(Rol.PRESTADOR), misServicios);
 // Búsqueda pública: sin sesión, solo lo publicado (ver servicios.service.ts).
 rutasServicios.get("/", buscarServicios);
+// Antes que /:id. Una franja APARTE de los resultados: no cambia su orden.
+rutasServicios.get("/destacados", servicioDestacados);
 rutasServicios.get("/:id", servicioPublico);
 rutasServicios.post("/", ...prestadorVerificado, crearServicio);
 rutasServicios.put("/:id", ...prestadorVerificado, editarServicio);

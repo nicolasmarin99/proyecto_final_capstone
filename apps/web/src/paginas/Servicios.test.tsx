@@ -553,6 +553,52 @@ describe("Comunas de atención y servicios del prestador", () => {
     expect(llamadas("POST", /\/api\/servicios$/)).toHaveLength(0);
   });
 
+  it("al chocar con el límite del plan, explica la situación y qué ofrece Premium, en vez de un error seco", async () => {
+    simularApi({
+      respuestaGuardar: json(
+        {
+          error: {
+            codigo: "LIMITE_DE_PLAN",
+            mensaje: "Tu plan Gratuito permite 2 servicios y ya tienes 2 (publicados o pausados). Tus servicios actuales siguen igual; para agregar otro, elimina uno o cambia de plan.",
+          },
+        },
+        409,
+      ),
+    });
+    const original = vi.mocked(fetch).getMockImplementation();
+    vi.mocked(fetch).mockImplementation(async (entrada, opciones) =>
+      String(entrada) === "/api/prestadores/yo/plan"
+        ? json({
+            plan: { codigo: "GRATUITO", nombre: "Gratuito", precioMensual: 0, limiteServicios: 2, conDestacados: false },
+            suscripcion: null,
+            serviciosQueOcupanCupo: 2,
+            puedeAgregarOtro: false,
+            planes: [
+              { codigo: "GRATUITO", nombre: "Gratuito", precioMensual: 0, limiteServicios: 2, conDestacados: false },
+              { codigo: "PREMIUM", nombre: "Premium", precioMensual: 4990, limiteServicios: null, conDestacados: true },
+            ],
+          })
+        : (original?.(entrada, opciones) ?? json({}, 500)),
+    );
+    renderizar("/mi/servicios/nuevo");
+    const seccion = await pagina("Publicar servicio");
+
+    await within(seccion).findByRole("option", { name: "Gasfitería" });
+    fireEvent.change(within(seccion).getByLabelText(/categoría/i), { target: { value: "gasfiteria" } });
+    fireEvent.change(within(seccion).getByLabelText(/^título/i), { target: { value: "Instalación de lavaplatos" } });
+    fireEvent.change(within(seccion).getByLabelText(/descripción del servicio/i), {
+      target: { value: "Instalación de lavaplatos, llaves y sifones, con garantía de un año." },
+    });
+    fireEvent.click(within(seccion).getByRole("button", { name: /guardar servicio/i }));
+
+    const aviso = await within(seccion).findByRole("alert");
+    expect(aviso).toHaveTextContent("Llegaste al límite de tu plan");
+    expect(aviso).toHaveTextContent(/permite 2 servicios y ya tienes 2/);
+    expect(aviso).toHaveTextContent(/tus servicios actuales siguen igual/i);
+    await waitFor(() => expect(aviso).toHaveTextContent(/El plan Premium cuesta \$4\.990 al mes e incluye presencia en la franja de destacados/));
+    expect(within(aviso).getByRole("link", { name: "Ver los planes" })).toHaveAttribute("href", "/mi/plan");
+  });
+
   it("valida antes de enviar: título corto y precio hasta menor que desde", async () => {
     simularApi();
     renderizar("/mi/servicios/nuevo");

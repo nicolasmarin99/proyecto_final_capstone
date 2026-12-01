@@ -22,6 +22,7 @@ import { rutasFotosPerfil, rutasFotosPerfilAdmin, rutasMiFoto } from "./modules/
 import { rutasImagenesAdmin } from "./modules/imagenes/imagenes.routes.js";
 import { rutasImagenesLocales } from "./modules/imagenes/imagenes.locales.js";
 import { rutasReportesAdmin } from "./modules/reportes/reportes.routes.js";
+import { rutasMiPlan, rutasSuscripcionesAdmin } from "./modules/planes/planes.routes.js";
 import { rutasPrestadores } from "./modules/prestadores/prestadores.routes.js";
 import { rutasCategorias, rutasServicios } from "./modules/servicios/servicios.routes.js";
 import { rutasComunas } from "./modules/territorio/territorio.routes.js";
@@ -53,9 +54,11 @@ app.use("/admin/identidades", rutasIdentidadAdmin);
 app.use("/admin/imagenes", rutasImagenesAdmin);
 app.use("/admin/fotos-perfil", rutasFotosPerfilAdmin);
 app.use("/admin/reportes", rutasReportesAdmin);
+app.use("/admin/suscripciones", rutasSuscripcionesAdmin);
 app.use("/prestadores/yo/identidad", rutasIdentidadPrestador);
 app.use("/prestadores/yo/certificaciones", rutasCertificacionesPrestador);
 app.use("/prestadores/yo/valoraciones", rutasValoracionesRecibidas);
+app.use("/prestadores/yo/plan", rutasMiPlan);
 app.use("/valoraciones", rutasValoraciones);
 // El historial privado de servicios contratados: solo las filas propias.
 app.use("/contrataciones", rutasContrataciones);

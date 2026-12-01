@@ -87,6 +87,8 @@ model Usuario {
   fotosPerfil             FotoPerfil[]
   contrataciones          Contratacion[]
   citasComoCliente        Cita[]
+  suscripciones           Suscripcion[]
+  eventosSuscripcion      EventoSuscripcion[]  @relation("AutorEventoSuscripcion")
 
   @@index([rol])
   @@map("usuarios")
@@ -1094,4 +1096,100 @@ model EventoSeguridad {
   @@index([usuarioId, creadoEn])
   @@index([tipo, creadoEn])
   @@map("eventos_seguridad")
+}
+
+// ─── Planes y suscripciones ──────────────────────────────────────────────
+
+/// Los planes que se ofrecen a los prestadores. El precio y el límite son
+/// DATOS: viven aquí y no en el código (los carga cargarMaestros solo al
+/// crearlos; después se cambian en la base). Un prestador sin suscripción
+/// ACTIVA está en el plan GRATUITO: nunca se crean filas de suscripción
+/// gratuita.
+model Plan {
+  id              String   @id @default(uuid())
+  /// Identificador estable: «GRATUITO», «PREMIUM».
+  codigo          String   @unique
+  nombre          String
+  /// Pesos chilenos, entero (CHECK >= 0).
+  precioMensual   Int      @map("precio_mensual")
+  /// Cuántos servicios puede tener publicados o pausados. Nulo: ilimitado.
+  limiteServicios Int?     @map("limite_servicios")
+  /// Si sus servicios entran a la franja de destacados.
+  conDestacados   Boolean  @map("con_destacados")
+  /// Un plan no vigente ya no se activa; las suscripciones que tenga siguen.
+  vigente         Boolean  @default(true)
+  creadoEn        DateTime @default(now()) @map("creado_en") @db.Timestamptz(3)
+  actualizadoEn   DateTime @updatedAt @map("actualizado_en") @db.Timestamptz(3)
+
+  suscripciones Suscripcion[]
+
+  @@map("planes")
+}
+
+/// ACTIVA mientras no llegue su término; al consultarla con el término
+/// pasado se cierra como VENCIDA (sin proceso programado). CANCELADA: la
+/// terminó un administrador antes de tiempo.
+enum EstadoSuscripcion {
+  ACTIVA
+  VENCIDA
+  CANCELADA
+
+  @@map("estado_suscripcion")
+}
+
+/// MANUAL: la activó un administrador. PASARELA: vendrá de un cobro real.
+enum OrigenSuscripcion {
+  MANUAL
+  PASARELA
+
+  @@map("origen_suscripcion")
+}
+
+/// Un período pagado (o regalado por un administrador) de un plan.
+/// A lo más UNA ACTIVA por usuario: índice único parcial en la migración.
+model Suscripcion {
+  id            String            @id @default(uuid())
+  usuarioId     String            @map("usuario_id")
+  usuario       Usuario           @relation(fields: [usuarioId], references: [id], onDelete: Restrict)
+  planId        String            @map("plan_id")
+  plan          Plan              @relation(fields: [planId], references: [id], onDelete: Restrict)
+  estado        EstadoSuscripcion @default(ACTIVA)
+  origen        OrigenSuscripcion
+  inicio        DateTime          @db.Timestamptz(3)
+  /// CHECK: no anterior al inicio.
+  termino       DateTime          @db.Timestamptz(3)
+  creadoEn      DateTime          @default(now()) @map("creado_en") @db.Timestamptz(3)
+  actualizadoEn DateTime          @updatedAt @map("actualizado_en") @db.Timestamptz(3)
+
+  eventos EventoSuscripcion[]
+
+  @@index([usuarioId, estado])
+  @@index([estado, termino])
+  @@map("suscripciones")
+}
+
+enum TipoEventoSuscripcion {
+  ACTIVACION
+  VENCIMIENTO
+  CANCELACION
+
+  @@map("tipo_evento_suscripcion")
+}
+
+/// Bitácora de SOLO INSERCIÓN (trigger, igual que las demás): cada
+/// activación, vencimiento o cancelación, quién la hizo y por qué. autorId
+/// nulo: la hizo el sistema (un vencimiento).
+model EventoSuscripcion {
+  id            String                @id @default(uuid())
+  suscripcionId String                @map("suscripcion_id")
+  suscripcion   Suscripcion           @relation(fields: [suscripcionId], references: [id], onDelete: Restrict)
+  tipo          TipoEventoSuscripcion
+  autorId       String?               @map("autor_id")
+  autor         Usuario?              @relation("AutorEventoSuscripcion", fields: [autorId], references: [id], onDelete: Restrict)
+  motivo        String
+  creadoEn      DateTime              @default(now()) @map("creado_en") @db.Timestamptz(3)
+
+  @@index([suscripcionId, creadoEn])
+  @@index([autorId])
+  @@map("eventos_suscripcion")
 }

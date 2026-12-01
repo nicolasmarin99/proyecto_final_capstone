@@ -1,7 +1,7 @@
 import type { Request, Response } from "express";
 import { ErrorHttp } from "../../shared/errores.js";
-import { esquemaBusqueda, esquemaId, esquemaServicio } from "./servicios.schema.js";
-import { buscar, categorias, crear, editar, eliminar, mios, publico } from "./servicios.service.js";
+import { esquemaBusqueda, esquemaDestacados, esquemaId, esquemaServicio } from "./servicios.schema.js";
+import { buscar, categorias, crear, destacados, editar, eliminar, mios, publico } from "./servicios.service.js";
 
 /**
  * Sin try/catch: Express 5 entrega los rechazos al manejador central.
@@ -48,6 +48,13 @@ export async function buscarServicios(req: Request, res: Response) {
   const filtros = esquemaBusqueda.parse(req.query);
 
   res.status(200).json(await buscar(filtros));
+}
+
+/** La franja de destacados (portada o búsqueda). Pública, como la búsqueda. */
+export async function servicioDestacados(req: Request, res: Response) {
+  const filtros = esquemaDestacados.parse(req.query);
+
+  res.status(200).json(await destacados(filtros));
 }
 
 export async function listarCategorias(_req: Request, res: Response) {
