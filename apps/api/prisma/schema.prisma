@@ -89,6 +89,8 @@ model Usuario {
   citasComoCliente        Cita[]
   suscripciones           Suscripcion[]
   eventosSuscripcion      EventoSuscripcion[]  @relation("AutorEventoSuscripcion")
+  clientesPasarela        ClientePasarela[]
+  aceptacionesTerminosSuscripcion AceptacionTerminosSuscripcion[]
 
   @@index([rol])
   @@map("usuarios")
@@ -1130,9 +1132,15 @@ model Plan {
 /// pasado se cierra como VENCIDA (sin proceso programado). CANCELADA: la
 /// terminó un administrador antes de tiempo.
 enum EstadoSuscripcion {
+  /// Contratada en la pasarela, sin pago confirmado. NO da premium.
+  PENDIENTE
   ACTIVA
+  /// Falló un cobro de renovación: conserva el premium hasta `termino`.
+  EN_GRACIA
   VENCIDA
   CANCELADA
+  /// Pendiente abandonada: nunca se pagó.
+  CADUCADA
 
   @@map("estado_suscripcion")
 }
@@ -1161,7 +1169,28 @@ model Suscripcion {
   creadoEn      DateTime          @default(now()) @map("creado_en") @db.Timestamptz(3)
   actualizadoEn DateTime          @updatedAt @map("actualizado_en") @db.Timestamptz(3)
 
-  eventos EventoSuscripcion[]
+  // ── Solo origen PASARELA (CHECK suscripciones_datos_pasarela) ──
+  /// «flow» o «simulado».
+  proveedor               String?
+  idClienteExterno        String?   @map("id_cliente_externo")
+  /// Se conoce cuando el cliente registró su tarjeta y se creó en el proveedor.
+  idSuscripcionExterna    String?   @map("id_suscripcion_externa")
+  tokenRegistroExterno    String?   @map("token_registro_externo")
+  /// Solo PENDIENTE: desde aquí, si no se pagó, caduca.
+  caducaEn                DateTime? @map("caduca_en") @db.Timestamptz(3)
+  /// Fin del último período pagado.
+  pagadoHasta             DateTime? @map("pagado_hasta") @db.Timestamptz(3)
+  /// El prestador canceló: no se renueva, pero sigue hasta `termino`.
+  renovacionCanceladaEn   DateTime? @map("renovacion_cancelada_en") @db.Timestamptz(3)
+  avisoVencimientoEnviadoEn DateTime? @map("aviso_vencimiento_enviado_en") @db.Timestamptz(3)
+
+  eventos     EventoSuscripcion[]
+  pagos       Pago[]
+  incidentes  IncidentePago[]
+  aceptacion  AceptacionTerminosSuscripcion?
+
+  @@unique([proveedor, idSuscripcionExterna], map: "suscripciones_id_suscripcion_externa_key")
+  @@index([proveedor, estado])
 
   @@index([usuarioId, estado])
   @@index([estado, termino])
@@ -1169,9 +1198,14 @@ model Suscripcion {
 }
 
 enum TipoEventoSuscripcion {
+  CONTRATACION
   ACTIVACION
+  RENOVACION
+  COBRO_FALLIDO
   VENCIMIENTO
   CANCELACION
+  CANCELACION_RENOVACION
+  CADUCIDAD
 
   @@map("tipo_evento_suscripcion")
 }
@@ -1192,4 +1226,103 @@ model EventoSuscripcion {
   @@index([suscripcionId, creadoEn])
   @@index([autorId])
   @@map("eventos_suscripcion")
+}
+
+// ─── Pasarela de pago ───────────────────────────────────────────────────
+
+enum EstadoPago {
+  APROBADO
+  /// El proveedor cobró un monto distinto del precio del plan: no activa nada.
+  MONTO_NO_COINCIDE
+
+  @@map("estado_pago")
+}
+
+/// Un cobro confirmado por el proveedor. Solo inserción (trigger).
+model Pago {
+  id             String      @id @default(uuid())
+  suscripcionId  String      @map("suscripcion_id")
+  suscripcion    Suscripcion @relation(fields: [suscripcionId], references: [id], onDelete: Restrict)
+  proveedor      String
+  /// Identificador del cobro (importe) en el proveedor: la clave de idempotencia.
+  idCobroExterno String      @map("id_cobro_externo")
+  /// Número de orden del pago en el proveedor (flowOrder).
+  ordenExterna   String?     @map("orden_externa")
+  monto          Int
+  moneda         String
+  estado         EstadoPago
+  periodoInicio  DateTime?   @map("periodo_inicio") @db.Timestamptz(3)
+  periodoTermino DateTime?   @map("periodo_termino") @db.Timestamptz(3)
+  pagadoEn       DateTime?   @map("pagado_en") @db.Timestamptz(3)
+  creadoEn       DateTime    @default(now()) @map("creado_en") @db.Timestamptz(3)
+
+  @@unique([proveedor, idCobroExterno])
+  @@index([suscripcionId])
+  @@index([creadoEn])
+  @@map("pagos")
+}
+
+enum TipoIncidentePago {
+  MONTO_NO_COINCIDE
+  SUSCRIPCION_INEXISTENTE
+  SUSCRIPCION_AJENA
+  COBRO_EN_SUSCRIPCION_CERRADA
+
+  @@map("tipo_incidente_pago")
+}
+
+/// Un aviso de pago verificado que no cuadró. Solo inserción (trigger).
+model IncidentePago {
+  id                String            @id @default(uuid())
+  tipo              TipoIncidentePago
+  suscripcionId     String?           @map("suscripcion_id")
+  suscripcion       Suscripcion?      @relation(fields: [suscripcionId], references: [id], onDelete: Restrict)
+  referenciaExterna String            @map("referencia_externa")
+  detalle           String
+  creadoEn          DateTime          @default(now()) @map("creado_en") @db.Timestamptz(3)
+
+  @@unique([tipo, referenciaExterna])
+  @@index([creadoEn])
+  @@map("incidentes_pago")
+}
+
+/// El cliente que el proveedor creó para un usuario: se reutiliza al volver a contratar.
+model ClientePasarela {
+  usuarioId        String   @map("usuario_id")
+  usuario          Usuario  @relation(fields: [usuarioId], references: [id], onDelete: Restrict)
+  proveedor        String
+  idClienteExterno String   @map("id_cliente_externo")
+  creadoEn         DateTime @default(now()) @map("creado_en") @db.Timestamptz(3)
+
+  @@id([usuarioId, proveedor])
+  @@unique([proveedor, idClienteExterno])
+  @@map("clientes_pasarela")
+}
+
+/// Términos de la suscripción premium. Una versión publicada no se modifica.
+model VersionTerminosSuscripcion {
+  id           String   @id @default(uuid())
+  version      String   @unique
+  contenido    String
+  vigenteDesde DateTime @map("vigente_desde") @db.Timestamptz(3)
+  creadoEn     DateTime @default(now()) @map("creado_en") @db.Timestamptz(3)
+
+  aceptaciones AceptacionTerminosSuscripcion[]
+
+  @@map("versiones_terminos_suscripcion")
+}
+
+/// Qué versión aceptó quien contrató. Una por contratación. Solo inserción.
+model AceptacionTerminosSuscripcion {
+  suscripcionId String                     @id @map("suscripcion_id")
+  suscripcion   Suscripcion                @relation(fields: [suscripcionId], references: [id], onDelete: Restrict)
+  usuarioId     String                     @map("usuario_id")
+  usuario       Usuario                    @relation(fields: [usuarioId], references: [id], onDelete: Restrict)
+  versionId     String                     @map("version_id")
+  version       VersionTerminosSuscripcion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  aceptadaEn    DateTime                   @default(now()) @map("aceptada_en") @db.Timestamptz(3)
+
+  @@index([usuarioId])
+  @@index([versionId])
+  @@map("aceptaciones_terminos_suscripcion")
 }

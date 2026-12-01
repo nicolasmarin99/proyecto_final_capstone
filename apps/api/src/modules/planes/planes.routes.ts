@@ -8,9 +8,10 @@ import { activar, cancelarSuscripcion, listarVigentes, obtenerMiPlan } from "./p
 export const rutasMiPlan = Router();
 rutasMiPlan.get("/", autenticar, autorizar(Rol.PRESTADOR), obtenerMiPlan);
 
-// /admin/suscripciones — SOLO un administrador activa o cancela. Un
-// prestador no puede activarse el premium a sí mismo: eso llegará con la
-// pasarela de pago, con origen PASARELA.
+// /admin/suscripciones — SOLO un administrador activa (a mano, origen
+// MANUAL) o cancela. Un prestador no puede activarse el premium a sí mismo:
+// lo contrata por la pasarela (pagos.routes.ts), y el premium llega recién
+// con el pago confirmado.
 export const rutasSuscripcionesAdmin = Router();
 const administrador = [autenticar, autorizar(Rol.ADMINISTRADOR)];
 rutasSuscripcionesAdmin.get("/", ...administrador, listarVigentes);

@@ -1,5 +1,6 @@
 import type { Prisma } from "../../generated/prisma/client.js";
 import { ErrorHttp } from "../../shared/errores.js";
+import { obtenerProveedorPagos } from "../pagos/index.js";
 import {
   CODIGO_PLAN_GRATUITO,
   CODIGO_PLAN_PREMIUM,
@@ -15,6 +16,7 @@ import {
   prestadorPorCorreo,
   suscripcionVigente,
   suscripcionesVigentes,
+  tieneContratacionPendiente,
   type FilaPlan,
 } from "./planes.repository.js";
 import type { DatosActivar } from "./planes.schema.js";
@@ -103,10 +105,24 @@ export async function miPlan(usuarioId: string) {
   const ocupados = perfil ? await contarServiciosQueOcupanCupo(perfil.id) : 0;
   return {
     plan: vistaPlan(plan),
-    suscripcion: suscripcion ? { termino: suscripcion.termino.toISOString(), origen: suscripcion.origen } : null,
+    suscripcion: suscripcion
+      ? {
+          termino: suscripcion.termino.toISOString(),
+          origen: suscripcion.origen,
+          estado: suscripcion.estado,
+          /** Fin del último período pagado (solo pasarela). */
+          pagadoHasta: suscripcion.pagadoHasta?.toISOString() ?? null,
+          /** true: no se renovará (la canceló, o es manual). */
+          seRenueva: suscripcion.origen === "PASARELA" && suscripcion.renovacionCanceladaEn === null,
+        }
+      : null,
     serviciosQueOcupanCupo: ocupados,
     puedeAgregarOtro: plan.limiteServicios === null || ocupados < plan.limiteServicios,
     planes: (await planesVigentes()).map(vistaPlan),
+    /** Si se puede contratar en línea (hay pasarela configurada). */
+    pagoEnLinea: obtenerProveedorPagos() !== null,
+    /** Una contratación esperando la confirmación del pago. */
+    contratacionPendiente: suscripcion ? false : await tieneContratacionPendiente(usuarioId),
   };
 }
 
@@ -123,7 +139,11 @@ export async function activarPremium(adminId: string, datos: DatosActivar) {
 
   const resultado = await activarSuscripcion({ usuarioId: prestador.id, planId: premium.id, meses: datos.meses, autorId: adminId, motivo: datos.motivo });
   if (resultado.resultado === "ya_activa") {
-    throw new ErrorHttp(409, "SUSCRIPCION_ACTIVA", "Ese prestador ya tiene una suscripción activa. Cancélala primero si quieres reemplazarla.");
+    throw new ErrorHttp(
+      409,
+      "SUSCRIPCION_ACTIVA",
+      "Ese prestador ya tiene una suscripción activa o una contratación en curso por la pasarela. Cancélala primero si quieres reemplazarla.",
+    );
   }
   return { suscripcion: { id: resultado.id, prestador: prestador.nombre, plan: premium.nombre, termino: resultado.termino.toISOString() } };
 }
@@ -133,6 +153,21 @@ export async function cancelar(adminId: string, suscripcionId: string, motivo: s
   const suscripcion = await buscarSuscripcion(suscripcionId);
   if (!suscripcion) throw new ErrorHttp(404, "SUSCRIPCION_NO_ENCONTRADA", "Esa suscripción no existe.");
   await cerrarVencidas({ usuarioId: suscripcion.usuarioId });
+  // Una de la pasarela se cancela PRIMERO en el proveedor, de inmediato: si
+  // no, Flow le seguiría cobrando a una persona sin plan. Si Flow no
+  // responde, no se cancela nada (se puede reintentar).
+  if (suscripcion.origen === "PASARELA" && suscripcion.idSuscripcionExterna && (suscripcion.estado === "ACTIVA" || suscripcion.estado === "EN_GRACIA")) {
+    const proveedor = obtenerProveedorPagos();
+    if (!proveedor || proveedor.nombre !== suscripcion.proveedor) {
+      throw new ErrorHttp(503, "PAGO_NO_DISPONIBLE", "La pasarela de esta suscripción no está configurada: cancélala desde el panel de Flow.");
+    }
+    try {
+      await proveedor.cancelarSuscripcion(suscripcion.idSuscripcionExterna, "ahora");
+    } catch (error) {
+      console.error("[planes] No se pudo cancelar en el proveedor:", error instanceof Error ? error.message : error);
+      throw new ErrorHttp(502, "PASARELA_NO_DISPONIBLE", "No se pudo cancelar en Flow. No se cambió nada; intenta de nuevo.");
+    }
+  }
   if (!(await cancelarSuscripcion({ id: suscripcionId, autorId: adminId, motivo }))) {
     throw new ErrorHttp(409, "SUSCRIPCION_NO_ACTIVA", "Esa suscripción ya no está activa.");
   }
@@ -148,6 +183,8 @@ export async function vigentes(ahora: Date = new Date()) {
       id: suscripcion.id,
       plan: suscripcion.plan.nombre,
       origen: suscripcion.origen,
+      estado: suscripcion.estado,
+      seRenueva: suscripcion.origen === "PASARELA" && suscripcion.renovacionCanceladaEn === null,
       inicio: suscripcion.inicio.toISOString(),
       termino: suscripcion.termino.toISOString(),
       venceProntamente: suscripcion.termino.getTime() <= limiteAviso,

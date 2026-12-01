@@ -19,7 +19,10 @@
     "extracciones:procesar": "tsx src/scripts/procesarExtracciones.ts",
     "extracciones:procesar:dist": "node dist/scripts/procesarExtracciones.js",
     "citas:recordar": "tsx src/scripts/recordarCitas.ts",
-    "citas:recordar:dist": "node dist/scripts/recordarCitas.js"
+    "citas:recordar:dist": "node dist/scripts/recordarCitas.js",
+    "pagos:reconciliar": "tsx src/scripts/reconciliarPagos.ts",
+    "pagos:reconciliar:dist": "node dist/scripts/reconciliarPagos.js",
+    "pagos:url-confirmacion": "tsx src/scripts/urlConfirmacionPagos.ts"
   },
   "keywords": [],
   "author": "",

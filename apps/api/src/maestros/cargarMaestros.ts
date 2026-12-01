@@ -1,9 +1,12 @@
 import type { PrismaClient } from "../generated/prisma/client.js";
 import { CATEGORIAS, COMUNAS, PLANES, REGIONES, TERMINOS_INICIALES, TIPOS_CREDENCIAL } from "./datos.js";
 import { TERMINOS_2026_11 } from "./terminos.js";
+import { TERMINOS_SUSCRIPCION_2026_12 } from "./terminosSuscripcion.js";
 
 /** Todas las versiones publicadas, de la más antigua a la vigente. Rige la de vigenteDesde más reciente ya alcanzada. */
 const VERSIONES_TERMINOS = [TERMINOS_INICIALES, TERMINOS_2026_11];
+/** Los términos de la suscripción premium, aparte: se aceptan al contratar. */
+const VERSIONES_TERMINOS_SUSCRIPCION = [TERMINOS_SUSCRIPCION_2026_12];
 
 export interface ResumenMaestros {
   regiones: number;
@@ -11,6 +14,7 @@ export interface ResumenMaestros {
   categorias: number;
   tiposCredencial: number;
   versionesTerminos: number;
+  versionesTerminosSuscripcion: number;
   planes: number;
 }
 
@@ -53,6 +57,10 @@ export async function cargarMaestros(prisma: PrismaClient): Promise<ResumenMaest
       await tx.versionTerminos.upsert({ where: { version: version.version }, create: version, update: {} });
     }
 
+    for (const version of VERSIONES_TERMINOS_SUSCRIPCION) {
+      await tx.versionTerminosSuscripcion.upsert({ where: { version: version.version }, create: version, update: {} });
+    }
+
     // Se crean si faltan; si existen no se tocan: precio y límite son datos de la base.
     for (const plan of PLANES) {
       await tx.plan.upsert({ where: { codigo: plan.codigo }, create: plan, update: {} });
@@ -64,6 +72,7 @@ export async function cargarMaestros(prisma: PrismaClient): Promise<ResumenMaest
       categorias: CATEGORIAS.length,
       tiposCredencial: TIPOS_CREDENCIAL.length,
       versionesTerminos: VERSIONES_TERMINOS.length,
+      versionesTerminosSuscripcion: VERSIONES_TERMINOS_SUSCRIPCION.length,
       planes: PLANES.length,
     };
   }, { timeout: 120_000, maxWait: 10_000 });

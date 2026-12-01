@@ -1,0 +1,91 @@
+name: Reconciliación de pagos
+
+# Le pregunta a Flow por cada suscripción no cerrada y aplica lo que falte.
+# Existe porque Render (plan gratuito) suspende la API por inactividad: un
+# aviso de pago puede llegar con la API dormida y perderse. Sin esto, alguien
+# que pagó podría quedarse sin su plan.
+#
+# El script es idempotente: correrlo dos veces, o a la vez que llega un aviso
+# de Flow, no duplica pagos ni extiende plazos.
+#
+# No corre hasta que se active: en Settings → Secrets and variables →
+# Actions → Variables, crea PAGOS_PROVEEDOR = flow y FLOW_ENTORNO
+# (sandbox o produccion). Mientras no exista, el job se omite (gris, no rojo).
+
+on:
+  schedule:
+    # Cada 6 horas, a los :17 (GitHub atrasa las corridas en punto).
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: pagos-reconciliacion
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  reconciliar:
+    name: Reconciliar suscripciones con Flow
+    if: vars.PAGOS_PROVEEDOR == 'flow'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # Todo lo sensible viene de los Secrets del repositorio. NUNCA se escribe
+    # un valor aquí. Los nombres son los mismos que en la API (env.ts).
+    env:
+      NODE_ENV: production
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      PAGOS_PROVEEDOR: flow
+      FLOW_ENTORNO: ${{ vars.FLOW_ENTORNO }}
+      FLOW_API_KEY: ${{ secrets.FLOW_API_KEY }}
+      FLOW_SECRET_KEY: ${{ secrets.FLOW_SECRET_KEY }}
+      FLOW_PLAN_ID: ${{ secrets.FLOW_PLAN_ID }}
+      # env.ts las exige con PAGOS_PROVEEDOR=flow; deben ser las mismas de la API.
+      PAGOS_SECRETO_URL: ${{ secrets.PAGOS_SECRETO_URL }}
+      PAGOS_URL_PUBLICA_API: ${{ secrets.PAGOS_URL_PUBLICA_API }}
+      # Correos de gracia, de vencimiento y alertas al administrador.
+      CORREO_TRANSPORTE: produccion
+      CORREO_API_CLAVE: ${{ secrets.CORREO_API_CLAVE }}
+      CORREO_REMITENTE: ${{ secrets.CORREO_REMITENTE }}
+      URL_WEB: ${{ secrets.URL_WEB }}
+
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Compilar paquete compartido
+        run: npm run build --workspace=@localcl/shared
+
+      - name: Generar cliente de Prisma
+        run: npm run prisma:generate --workspace=@localcl/api
+
+      # Falla con un mensaje claro si falta un secreto. Solo dice CUÁL falta:
+      # nunca imprime un valor.
+      - name: Comprobar que los secretos están configurados
+        run: |
+          faltan=""
+          for nombre in DATABASE_URL FLOW_ENTORNO FLOW_API_KEY FLOW_SECRET_KEY FLOW_PLAN_ID PAGOS_SECRETO_URL PAGOS_URL_PUBLICA_API CORREO_API_CLAVE CORREO_REMITENTE URL_WEB; do
+            if [ -z "${!nombre}" ]; then faltan="$faltan $nombre"; fi
+          done
+          if [ -n "$faltan" ]; then
+            echo "::error::Faltan secretos o variables en el repositorio:$faltan"
+            exit 1
+          fi
+
+      - name: Reconciliar
+        run: |
+          # env.ts exige un JWT_SECRET para arrancar, pero este script no firma
+          # ni verifica tokens: se genera uno al azar que muere con el job.
+          export JWT_SECRET="$(openssl rand -base64 48)"
+          npm run pagos:reconciliar --workspace=@localcl/api

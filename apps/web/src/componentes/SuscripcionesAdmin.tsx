@@ -65,8 +65,8 @@ function Cancelar({ suscripcion, cliente, alCancelar }: { suscripcion: Suscripci
 }
 
 /**
- * Suscripciones, en el panel: activar el premium a mano (sin pasarela de
- * pago todavía), cancelar, y la lista de vigentes con las que vencen en los
+ * Suscripciones, en el panel: activar el premium a mano (origen MANUAL,
+ * aparte de lo que se paga con Flow), cancelar, y la lista de vigentes con las que vencen en los
  * próximos 7 días destacadas. Todo con motivo, que queda en la bitácora.
  */
 export function SuscripcionesAdmin({ cliente }: { cliente: ClienteApi }) {
@@ -132,7 +132,9 @@ export function SuscripcionesAdmin({ cliente }: { cliente: ClienteApi }) {
       <h2 id={idTitulo} className="font-titulos text-lg font-bold text-noche">
         Suscripciones
       </h2>
-      <p className="mt-1 text-sm text-texto-suave">Mientras no exista el pago en línea, el plan Premium se activa aquí, a mano.</p>
+      <p className="mt-1 text-sm text-texto-suave">
+        Los prestadores contratan el plan Premium con Flow. Aquí se activa a mano (convenios, cortesías o un pago que hubo que corregir); queda como «activada a mano».
+      </p>
 
       <form onSubmit={(evento) => void activar(evento)} noValidate aria-label="Activar el plan Premium" className="mt-4 rounded-medio border border-borde p-4">
         <h3 className="font-titulos text-base font-bold text-noche">Activar el plan Premium</h3>
@@ -180,8 +182,9 @@ export function SuscripcionesAdmin({ cliente }: { cliente: ClienteApi }) {
                   </p>
                   <p className="text-sm text-noche">
                     {suscripcion.plan} · vence el {fecha.format(new Date(suscripcion.termino))}
-                    {suscripcion.origen === "MANUAL" ? " · activada a mano" : ""}
+                    {suscripcion.origen === "MANUAL" ? " · activada a mano" : suscripcion.seRenueva ? " · pagada con Flow, se renueva" : " · pagada con Flow, no se renueva"}
                   </p>
+                  {suscripcion.estado === "EN_GRACIA" && <p className="text-sm font-bold text-alerta-700">En gracia: falló el cobro de la renovación</p>}
                   {suscripcion.venceProntamente && <p className="text-sm font-bold text-alerta-700">Vence en los próximos 7 días</p>}
                 </div>
                 <Cancelar

@@ -127,6 +127,48 @@ const esquema = z.object({
     .min(0, "LECTURA_UMBRAL_CONFIANZA debe ser un número entre 0 y 1.")
     .max(1, "LECTURA_UMBRAL_CONFIANZA debe ser un número entre 0 y 1.")
     .default(0.7),
+
+  // ─── Pasarela de pago del plan premium ─────────────────────────────────
+  // Quién cobra.
+  // - "ninguno" (predeterminado): pago en línea apagado. «Contratar» no se
+  //   ofrece y el premium solo lo activa un administrador. Es el valor
+  //   seguro si nadie configuró nada.
+  // - "flow": cobra con Flow (flow.cl). DINERO REAL con FLOW_ENTORNO=produccion.
+  // - "simulado": no sale a la red. Es para las pruebas (tests/setup.ts lo
+  //   fuerza) y para ver el flujo en desarrollo. La API se NIEGA A ARRANCAR
+  //   con él en producción (abajo): activaría el premium sin cobrar.
+  PAGOS_PROVEEDOR: z.enum(["ninguno", "flow", "simulado"]).default("ninguno"),
+
+  // Base pública de ESTA API, tal como la ve internet (Flow la llama desde
+  // afuera para confirmar los pagos). Con ella se arman las URL que se
+  // registran en Flow. No sale de la petición: una cabecera Host falsa no
+  // puede desviar los avisos de pago.
+  PAGOS_URL_PUBLICA_API: z.string().default(""),
+
+  // Clave con que FIRMAMOS las URL que Flow llama (confirmación y retorno).
+  // Flow no firma sus avisos: envía solo un token. Esta firma, en la URL que
+  // registramos en Flow, es lo que permite descartar un aviso inventado
+  // ANTES de leer su cuerpo. Es propia y no la secretKey de Flow, a
+  // propósito: la URL de confirmación queda fija en el plan de Flow (que no
+  // se puede editar con suscriptores), y rotar la secretKey no debe romperla.
+  // Mínimo 32 caracteres; se exige con PAGOS_PROVEEDOR=flow.
+  PAGOS_SECRETO_URL: z.string().default(""),
+
+  // "sandbox" (sandbox.flow.cl, tarjetas de prueba) o "produccion"
+  // (www.flow.cl, cobros reales). Las credenciales de uno no sirven en el otro.
+  FLOW_ENTORNO: z.enum(["sandbox", "produccion"]).default("sandbox"),
+
+  // Credenciales del comercio en Flow («Mis datos» del panel de Flow).
+  // Vacías por defecto: se exigen abajo solo con PAGOS_PROVEEDOR=flow. Nunca
+  // van en el repositorio: se configuran en el panel del servicio donde
+  // corre la API y en los Secrets de GitHub.
+  FLOW_API_KEY: z.string().default(""),
+  FLOW_SECRET_KEY: z.string().default(""),
+
+  // Identificador del plan premium CREADO EN FLOW (planId). Su monto en Flow
+  // tiene que ser el precio del plan PREMIUM de la tabla planes: cada cobro
+  // se contrasta con ese precio y, si no coincide, no se activa nada.
+  FLOW_PLAN_ID: z.string().default(""),
 })
   // La clave solo es obligatoria cuando se va a usar. Exigirla siempre
   // obligaría a inventar un valor en desarrollo y en CI, y un valor inventado
@@ -174,6 +216,64 @@ const esquema = z.object({
         message:
           "Es obligatoria cuando LECTURA_PROVEEDOR=gemini. Sin ella toda lectura de " +
           "documentos fallaría (las solicitudes igual se crean y se revisan a mano).",
+      });
+    }
+
+    // LA BARRERA DE PRODUCCIÓN. Con el proveedor simulado, cualquier
+    // «contratar» activaría el premium sin cobrar: la API no arranca.
+    if (valores.NODE_ENV === "production" && valores.PAGOS_PROVEEDOR === "simulado") {
+      contexto.addIssue({
+        code: "custom",
+        path: ["PAGOS_PROVEEDOR"],
+        message:
+          "\"simulado\" no cobra y no se acepta en producción: el premium quedaría gratis. " +
+          "Usa \"flow\" o \"ninguno\".",
+      });
+    }
+
+    if (valores.PAGOS_PROVEEDOR === "flow") {
+      for (const clave of ["FLOW_API_KEY", "FLOW_SECRET_KEY", "FLOW_PLAN_ID", "PAGOS_URL_PUBLICA_API"] as const) {
+        if (valores[clave].length === 0) {
+          contexto.addIssue({
+            code: "custom",
+            path: [clave],
+            message: "Es obligatoria cuando PAGOS_PROVEEDOR=flow. Sin ella no se puede cobrar ni verificar un pago.",
+          });
+        }
+      }
+      if (valores.PAGOS_SECRETO_URL.length < 32) {
+        contexto.addIssue({
+          code: "custom",
+          path: ["PAGOS_SECRETO_URL"],
+          message: "Es obligatoria con PAGOS_PROVEEDOR=flow y debe tener al menos 32 caracteres: firma las URL de aviso de pago.",
+        });
+      }
+    }
+
+    if (valores.PAGOS_PROVEEDOR !== "ninguno" && valores.PAGOS_URL_PUBLICA_API.length > 0) {
+      let url: URL | null = null;
+      try {
+        url = new URL(valores.PAGOS_URL_PUBLICA_API);
+      } catch {
+        url = null;
+      }
+      const local = url !== null && (url.hostname === "localhost" || url.hostname === "127.0.0.1");
+      if (!url || (url.protocol !== "https:" && !(local && valores.NODE_ENV !== "production")) || url.search || url.hash) {
+        contexto.addIssue({
+          code: "custom",
+          path: ["PAGOS_URL_PUBLICA_API"],
+          message: "Debe ser una URL https sin parámetros (http solo para localhost fuera de producción), p. ej. https://api.ejemplo.cl.",
+        });
+      }
+    }
+
+    // Flow de producción solo desde una API de producción: un desarrollo
+    // local con las credenciales reales cobraría de verdad.
+    if (valores.PAGOS_PROVEEDOR === "flow" && valores.FLOW_ENTORNO === "produccion" && valores.NODE_ENV !== "production") {
+      contexto.addIssue({
+        code: "custom",
+        path: ["FLOW_ENTORNO"],
+        message: "FLOW_ENTORNO=produccion cobra dinero real y solo se acepta con NODE_ENV=production. En desarrollo usa \"sandbox\".",
       });
     }
 

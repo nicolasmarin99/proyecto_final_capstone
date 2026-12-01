@@ -23,6 +23,7 @@ import { rutasImagenesAdmin } from "./modules/imagenes/imagenes.routes.js";
 import { rutasImagenesLocales } from "./modules/imagenes/imagenes.locales.js";
 import { rutasReportesAdmin } from "./modules/reportes/reportes.routes.js";
 import { rutasMiPlan, rutasSuscripcionesAdmin } from "./modules/planes/planes.routes.js";
+import { rutasContratacionPlan, rutasNotificacionesPago, rutasPagosAdmin, rutasTerminosSuscripcion } from "./modules/pagos/pagos.routes.js";
 import { rutasPrestadores } from "./modules/prestadores/prestadores.routes.js";
 import { rutasCategorias, rutasServicios } from "./modules/servicios/servicios.routes.js";
 import { rutasComunas } from "./modules/territorio/territorio.routes.js";
@@ -34,6 +35,9 @@ export const app = express();
 
 app.use(helmet());
 app.use(cors({ origin: env.CORS_ORIGIN, credentials: true }));
+// Avisos de la pasarela de pago: ANTES de express.json(), para que ningún
+// parser toque el cuerpo antes de validar la firma de la URL.
+app.use("/pagos/notificaciones", rutasNotificacionesPago);
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
 
@@ -48,6 +52,8 @@ app.get("/health", async (_req, res) => {
 
 app.use("/auth", rutasAuth);
 // Términos y política de privacidad: leer la vigente (público) y aceptarla.
+// Antes que /terminos: los términos de la suscripción premium.
+app.use("/terminos/suscripcion", rutasTerminosSuscripcion);
 app.use("/terminos", rutasTerminos);
 // Antes que /admin y /prestadores: las rutas más específicas primero.
 app.use("/admin/identidades", rutasIdentidadAdmin);
@@ -55,10 +61,12 @@ app.use("/admin/imagenes", rutasImagenesAdmin);
 app.use("/admin/fotos-perfil", rutasFotosPerfilAdmin);
 app.use("/admin/reportes", rutasReportesAdmin);
 app.use("/admin/suscripciones", rutasSuscripcionesAdmin);
+app.use("/admin/pagos", rutasPagosAdmin);
 app.use("/prestadores/yo/identidad", rutasIdentidadPrestador);
 app.use("/prestadores/yo/certificaciones", rutasCertificacionesPrestador);
 app.use("/prestadores/yo/valoraciones", rutasValoracionesRecibidas);
 app.use("/prestadores/yo/plan", rutasMiPlan);
+app.use("/prestadores/yo/plan", rutasContratacionPlan);
 app.use("/valoraciones", rutasValoraciones);
 // El historial privado de servicios contratados: solo las filas propias.
 app.use("/contrataciones", rutasContrataciones);

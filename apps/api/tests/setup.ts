@@ -22,11 +22,40 @@ process.env.EMBEDDINGS_PROVEEDOR = "determinista";
 process.env.LECTURA_PROVEEDOR = "ninguno";
 process.env.GEMINI_API_KEY = "";
 
-// Segunda barrera: si algo intentara salir igual hacia Google, falla en el
-// acto en vez de gastar cuota o depender de la red.
+// PAGOS: NINGUNA PRUEBA PUEDE LLAMAR A FLOW. Flow de producción cobra dinero
+// real. Primera barrera: el proveedor es SIEMPRE el simulado (en memoria,
+// sin red), diga lo que diga .env.test, y sin credenciales de Flow: aunque
+// alguien construyera el adaptador real, no tendría con qué firmar.
+process.env.PAGOS_PROVEEDOR = "simulado";
+process.env.FLOW_ENTORNO = "sandbox";
+process.env.FLOW_API_KEY = "";
+process.env.FLOW_SECRET_KEY = "";
+process.env.FLOW_PLAN_ID = "";
+process.env.PAGOS_SECRETO_URL = "";
+process.env.PAGOS_URL_PUBLICA_API = "";
+
+/** ¿Es un host de Flow? flow.cl y cualquier subdominio (www, sandbox...). */
+function esHostDeFlow(host: string): boolean {
+  const nombre = host.toLowerCase().replace(/\.$/, "");
+  return nombre === "flow.cl" || nombre.endsWith(".flow.cl");
+}
+
+// Segunda barrera: si algo intentara salir igual hacia Google o hacia
+// Flow, falla en el acto, ANTES de abrir la conexión, en vez de gastar
+// cuota, depender de la red o, en el caso de Flow, cobrar. Una prueba que
+// lo intente falla con este mensaje.
 const fetchOriginal = globalThis.fetch;
 globalThis.fetch = (entrada, opciones) => {
-  const url = entrada instanceof Request ? entrada.url : String(entrada);
+  const url = entrada instanceof Request ? entrada.url : entrada instanceof URL ? entrada.href : String(entrada);
+  let host = "";
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    host = "";
+  }
+  if (esHostDeFlow(host)) {
+    return Promise.reject(new Error(`BLOQUEADO: una prueba intentó llamar a Flow (${host}). Las pruebas nunca salen hacia la pasarela de pago.`));
+  }
   if (url.includes("googleapis.com")) {
     return Promise.reject(new Error(`Una prueba intentó llamar a Google (${new URL(url).host}).`));
   }
