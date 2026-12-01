@@ -87,6 +87,19 @@ export async function clientePasarela(usuarioId: string, proveedor: string): Pro
   return fila?.idClienteExterno ?? null;
 }
 
+/**
+ * Guarda el cliente del proveedor APENAS se crea, antes de los pasos que
+ * siguen: si uno de ellos falla, el reintento lo reutiliza en vez de pedir
+ * otro (Flow no deja dos clientes con el mismo externalId).
+ */
+export async function guardarClientePasarela(usuarioId: string, proveedor: string, idClienteExterno: string): Promise<void> {
+  await prisma.clientePasarela.upsert({
+    where: { usuarioId_proveedor: { usuarioId, proveedor } },
+    create: { usuarioId, proveedor, idClienteExterno },
+    update: {},
+  });
+}
+
 export async function versionTerminosSuscripcionVigente() {
   return prisma.versionTerminosSuscripcion.findFirst({
     where: { vigenteDesde: { lte: new Date() } },

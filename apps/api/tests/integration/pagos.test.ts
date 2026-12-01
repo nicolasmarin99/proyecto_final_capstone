@@ -255,6 +255,53 @@ describe("Contratar", () => {
     expect(respuesta.body.error.codigo).toBe("YA_TIENE_PREMIUM");
   });
 
+  it("SIN DOBLE COBRO: si la contratación pendiente ya se pagó (el navegador no volvió), reintentar no crea otra", async () => {
+    const prestador = await crearPrestador();
+    // Registró la tarjeta en Flow y Flow cobró, pero cerró la pestaña sin volver.
+    await contratar(prestador.token);
+    const pendiente = await suscripcionDe(prestador.id);
+
+    const reintento = await contratar(prestador.token);
+
+    expect(reintento.status).toBe(409);
+    expect(reintento.body.error.mensaje).toMatch(/Tu pago anterior se confirmó/);
+    expect(await prisma.suscripcion.count({ where: { usuarioId: prestador.id } })).toBe(1);
+    expect((await prisma.suscripcion.findUniqueOrThrow({ where: { id: pendiente.id } })).estado).toBe("ACTIVA");
+    expect(await prisma.pago.count()).toBe(1);
+  });
+
+  it("SI FALLA DESPUÉS DE CREAR EL CLIENTE, el reintento reutiliza ese cliente (no pide otro)", async () => {
+    const prestador = await crearPrestador();
+    // Lo que pasó en el sandbox: el cliente se creó y falló el paso siguiente.
+    simulador().fallarProximaLlamada({ transitorio: false, metodo: "iniciarRegistro", detalle: "7004: The url_return is not valid URL" });
+
+    const fallida = await contratar(prestador.token);
+
+    expect(fallida.status).toBe(502);
+    expect(fallida.body.error.codigo).toBe("PASARELA_RECHAZO");
+    expect(await prisma.suscripcion.count()).toBe(0);
+    const guardado = await prisma.clientePasarela.findUniqueOrThrow({ where: { usuarioId_proveedor: { usuarioId: prestador.id, proveedor: "simulado" } } });
+
+    const reintento = await contratar(prestador.token);
+
+    expect(reintento.status).toBe(201);
+    expect(simulador().clientesCreados).toBe(1);
+    expect((await suscripcionDe(prestador.id)).idClienteExterno).toBe(guardado.idClienteExterno);
+  });
+
+  it("si Flow no acepta el correo de la cuenta, lo dice así (no «no pudimos comunicarnos»)", async () => {
+    const prestador = await crearPrestador();
+    simulador().fallarProximaLlamada({ transitorio: false, metodo: "crearCliente", detalle: "501: Internal Server Error - email is not valid" });
+
+    const respuesta = await contratar(prestador.token);
+
+    expect(respuesta.status).toBe(422);
+    expect(respuesta.body.error.codigo).toBe("CORREO_NO_ACEPTADO");
+    expect(respuesta.body.error.mensaje).toMatch(/Flow no acepta el correo de tu cuenta/);
+    expect(respuesta.body.error.mensaje).not.toMatch(/501|Internal Server Error/);
+    expect(await prisma.clientePasarela.count()).toBe(0);
+  });
+
   it("si Flow no responde, se informa sin crear nada", async () => {
     const prestador = await crearPrestador();
     simulador().fallarProximaLlamada();

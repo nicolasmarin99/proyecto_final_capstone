@@ -56,7 +56,7 @@ function esResultadoRetorno(valor: string | null): valor is ResultadoRetorno {
  * Contratar: leer y aceptar los términos de la suscripción y seguir a Flow.
  * La tarjeta se escribe en el sitio de Flow: esta página nunca la pide.
  */
-function ContratarPremium({ cliente, premium, irA }: { cliente: ClienteApi; premium: Plan; irA(url: string): void }) {
+function ContratarPremium({ cliente, premium, irA, reintento }: { cliente: ClienteApi; premium: Plan; irA(url: string): void; reintento: boolean }) {
   const idCasilla = useId();
   const idError = `${idCasilla}-error`;
   const [terminos, setTerminos] = useState<Terminos | null>(null);
@@ -107,8 +107,13 @@ function ContratarPremium({ cliente, premium, irA }: { cliente: ClienteApi; prem
   return (
     <section aria-labelledby={`${idCasilla}-titulo`} className="mt-8 rounded-medio border border-primario/40 p-4 sm:p-5">
       <h2 id={`${idCasilla}-titulo`} className="font-titulos text-lg font-bold text-noche">
-        Contratar {premium.nombre}
+        {reintento ? "Volver a intentarlo" : `Contratar ${premium.nombre}`}
       </h2>
+      {reintento && (
+        <p className="mt-1 text-sm text-noche">
+          Si no terminaste en Flow, contrata de nuevo: la contratación anterior se anula. Si ya habías registrado tu tarjeta, te lo diremos y no se te cobrará dos veces.
+        </p>
+      )}
       <p className="mt-1 text-sm text-noche">
         {textoPrecioPlan(premium.precioMensual)}, con renovación automática. Puedes cancelar cuando quieras y mantienes el plan hasta el final del mes pagado.
       </p>
@@ -303,7 +308,8 @@ export default function PaginaMiPlan({ irA = irAlNavegador }: { irA?: (url: stri
             )}
             {esperandoPago && (
               <p className="mt-2 rounded-chico bg-niebla px-3 py-2 text-sm text-noche">
-                Tienes una contratación esperando la confirmación de Flow. Tu plan cambia en cuanto se confirme el pago.
+                Tienes una contratación esperando la confirmación de Flow. Tu plan cambia en cuanto se confirme el pago. Si saliste del formulario de Flow sin
+                terminar, puedes intentarlo de nuevo más abajo.
               </p>
             )}
             <p className="mt-3 text-sm text-noche">
@@ -342,7 +348,13 @@ export default function PaginaMiPlan({ irA = irAlNavegador }: { irA?: (url: stri
             ))}
           </div>
 
-          {premium && !suscripcion && datos.pagoEnLinea && !esperandoPago && <ContratarPremium cliente={cliente} premium={premium} irA={irA} />}
+          {/*
+            Con una contratación pendiente también se ofrece: quien salió del
+            formulario de Flow sin terminar no debe esperar a que caduque. La
+            API, antes de reemplazarla, le pregunta a Flow si esa ya se pagó
+            (y en ese caso no crea otra), así que no hay doble cobro.
+          */}
+          {premium && !suscripcion && datos.pagoEnLinea && <ContratarPremium cliente={cliente} premium={premium} irA={irA} reintento={esperandoPago} />}
 
           {premium && !suscripcion && !datos.pagoEnLinea && (
             <div className="mt-6">

@@ -139,11 +139,14 @@ const esquema = z.object({
   //   con él en producción (abajo): activaría el premium sin cobrar.
   PAGOS_PROVEEDOR: z.enum(["ninguno", "flow", "simulado"]).default("ninguno"),
 
+  // Las variables de pagos se recortan (.trim()): un espacio pegado al final
+  // en el panel de Render rompería la URL que se envía a Flow, o la firma de
+  // cada petición, y new URL() no lo detecta porque ignora los extremos.
   // Base pública de ESTA API, tal como la ve internet (Flow la llama desde
   // afuera para confirmar los pagos). Con ella se arman las URL que se
   // registran en Flow. No sale de la petición: una cabecera Host falsa no
   // puede desviar los avisos de pago.
-  PAGOS_URL_PUBLICA_API: z.string().default(""),
+  PAGOS_URL_PUBLICA_API: z.string().trim().default(""),
 
   // Clave con que FIRMAMOS las URL que Flow llama (confirmación y retorno).
   // Flow no firma sus avisos: envía solo un token. Esta firma, en la URL que
@@ -152,7 +155,7 @@ const esquema = z.object({
   // propósito: la URL de confirmación queda fija en el plan de Flow (que no
   // se puede editar con suscriptores), y rotar la secretKey no debe romperla.
   // Mínimo 32 caracteres; se exige con PAGOS_PROVEEDOR=flow.
-  PAGOS_SECRETO_URL: z.string().default(""),
+  PAGOS_SECRETO_URL: z.string().trim().default(""),
 
   // "sandbox" (sandbox.flow.cl, tarjetas de prueba) o "produccion"
   // (www.flow.cl, cobros reales). Las credenciales de uno no sirven en el otro.
@@ -162,13 +165,13 @@ const esquema = z.object({
   // Vacías por defecto: se exigen abajo solo con PAGOS_PROVEEDOR=flow. Nunca
   // van en el repositorio: se configuran en el panel del servicio donde
   // corre la API y en los Secrets de GitHub.
-  FLOW_API_KEY: z.string().default(""),
-  FLOW_SECRET_KEY: z.string().default(""),
+  FLOW_API_KEY: z.string().trim().default(""),
+  FLOW_SECRET_KEY: z.string().trim().default(""),
 
   // Identificador del plan premium CREADO EN FLOW (planId). Su monto en Flow
   // tiene que ser el precio del plan PREMIUM de la tabla planes: cada cobro
   // se contrasta con ese precio y, si no coincide, no se activa nada.
-  FLOW_PLAN_ID: z.string().default(""),
+  FLOW_PLAN_ID: z.string().trim().default(""),
 })
   // La clave solo es obligatoria cuando se va a usar. Exigirla siempre
   // obligaría a inventar un valor en desarrollo y en CI, y un valor inventado

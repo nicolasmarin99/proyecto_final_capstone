@@ -113,9 +113,7 @@ describe("Reintentos: solo ante errores transitorios", () => {
   it("NO reintenta crear un cliente (no es idempotente): un tiempo agotado se informa y lo recoge la reconciliación", async () => {
     const { falso, llamadas } = fetchFalso(new DOMException("Se agotó el tiempo", "TimeoutError"));
     const flow = new ProveedorFlow({ ...OPCIONES, fetch: falso, esperar: sinEspera });
-    await expect(
-      flow.iniciarRegistro({ referencia: "r", idClienteExistente: null, usuarioId: "u", nombre: "N", correo: "n@ejemplo.cl", urlRetorno: "https://api.ejemplo.cl/x" }),
-    ).rejects.toMatchObject({ transitorio: true });
+    await expect(flow.crearCliente({ usuarioId: "u", nombre: "N", correo: "n@ejemplo.cl" })).rejects.toMatchObject({ transitorio: true });
     expect(llamadas).toHaveLength(1);
   });
 
@@ -172,28 +170,47 @@ describe("Lectura de las respuestas de Flow", () => {
   });
 
   it("solo redirige a una página https de flow.cl, con el token", async () => {
-    const bueno = fetchFalso(json({ customerId: "cus_1" }), json({ url: "https://sandbox.flow.cl/app/customer/disclaimer.php", token: "TOK" }));
+    const bueno = fetchFalso(json({ url: "https://sandbox.flow.cl/app/customer/disclaimer.php", token: "TOK" }));
     const registro = await new ProveedorFlow({ ...OPCIONES, fetch: bueno.falso, esperar: sinEspera }).iniciarRegistro({
-      referencia: "r",
-      idClienteExistente: null,
-      usuarioId: "u",
-      nombre: "N",
-      correo: "n@ejemplo.cl",
+      idClienteExterno: "cus_1",
       urlRetorno: "https://api.ejemplo.cl/x",
     });
     expect(registro.urlRedireccion).toBe("https://sandbox.flow.cl/app/customer/disclaimer.php?token=TOK");
+    const cuerpo = Object.fromEntries(new URLSearchParams(String(bueno.llamadas[0]?.init?.body)));
+    expect(cuerpo).toMatchObject({ customerId: "cus_1", url_return: "https://api.ejemplo.cl/x" });
 
     const malo = fetchFalso(json({ url: "https://flow.cl.atacante.com/robar", token: "TOK" }));
     await expect(
-      new ProveedorFlow({ ...OPCIONES, fetch: malo.falso, esperar: sinEspera }).iniciarRegistro({
-        referencia: "r",
-        idClienteExistente: "cus_1",
-        usuarioId: "u",
-        nombre: "N",
-        correo: "n@ejemplo.cl",
-        urlRetorno: "https://api.ejemplo.cl/x",
-      }),
+      new ProveedorFlow({ ...OPCIONES, fetch: malo.falso, esperar: sinEspera }).iniciarRegistro({ idClienteExterno: "cus_1", urlRetorno: "https://api.ejemplo.cl/x" }),
     ).rejects.toBeInstanceOf(ErrorProveedorPagos);
+  });
+
+  it("crear un cliente que Flow ya tiene (un intento anterior falló después): lo busca por externalId y lo reutiliza", async () => {
+    // Respuesta real del sandbox: 401 con «There is a customer with this externalId».
+    const { falso, llamadas } = fetchFalso(
+      json({ code: 501, message: "Internal Server Error - There is a customer with this externalId: u-1" }, 401),
+      json({
+        total: 2,
+        hasMore: 0,
+        data: [
+          { customerId: "cus_otro", name: "Jorge Díaz", externalId: "u-otro" },
+          { customerId: "cus_previo", name: "Jorge Díaz", externalId: "u-1" },
+        ],
+      }),
+    );
+    const id = await new ProveedorFlow({ ...OPCIONES, fetch: falso, esperar: sinEspera }).crearCliente({ usuarioId: "u-1", nombre: "Jorge Díaz", correo: "j@ejemplo.cl" });
+
+    expect(id).toBe("cus_previo");
+    const busqueda = new URL(llamadas[1]?.url ?? "");
+    expect(busqueda.pathname).toBe("/api/customer/list");
+    expect(busqueda.searchParams.get("filter")).toBe("Jorge Díaz");
+  });
+
+  it("si Flow rechaza el cliente por otra razón y no existe uno previo, informa el rechazo original", async () => {
+    const { falso } = fetchFalso(json({ code: 501, message: "Internal Server Error - email is not valid" }, 401), json({ total: 0, hasMore: 0, data: [] }));
+    await expect(
+      new ProveedorFlow({ ...OPCIONES, fetch: falso, esperar: sinEspera }).crearCliente({ usuarioId: "u-1", nombre: "N", correo: "x@dominio-inexistente.cl" }),
+    ).rejects.toMatchObject({ transitorio: false, detalleProveedor: "501: Internal Server Error - email is not valid" });
   });
 
   it("crear la suscripción es idempotente: si ya existe una con nuestra referencia, la reutiliza sin crear otra", async () => {
@@ -239,8 +256,14 @@ describe("La API se niega a arrancar mal configurada", () => {
 
   /** Carga env.ts en un proceso aparte, con estas variables. Devuelve la salida de error o "" si arrancó. */
   function arrancarCon(variables: Record<string, string>): string {
+    const resultado = ejecutarCon(variables, "await import('./src/env.ts');");
+    return resultado.error;
+  }
+
+  /** Corre `script` en un proceso aparte con estas variables. */
+  function ejecutarCon(variables: Record<string, string>, script: string): { salida: string; error: string } {
     try {
-      execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", "await import('./src/env.ts'); console.log('arrancó');"], {
+      const salida = execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
         cwd: directorioApi,
         // Todo explícito y neutro: dotenv no pisa variables ya definidas, así
         // que lo que haya en un .env local no cambia el resultado.
@@ -265,11 +288,37 @@ describe("La API se niega a arrancar mal configurada", () => {
         },
         stdio: "pipe",
       });
-      return "";
+      return { salida: String(salida), error: "" };
     } catch (error) {
-      return error instanceof Error && "stderr" in error ? String(error.stderr) : String(error);
+      return { salida: "", error: error instanceof Error && "stderr" in error ? String(error.stderr) : String(error) };
     }
   }
+
+  it("un espacio pegado al final de las variables de pagos (como al pegar en Render) no rompe las URL ni las claves", () => {
+    const { salida, error } = ejecutarCon(
+      {
+        NODE_ENV: "production",
+        PAGOS_PROVEEDOR: "flow",
+        FLOW_ENTORNO: "produccion",
+        FLOW_API_KEY: " clave-ficticia  ",
+        FLOW_SECRET_KEY: "secreto-ficticio \t",
+        FLOW_PLAN_ID: "PremiumMensual ",
+        PAGOS_SECRETO_URL: `${"s".repeat(40)}  `,
+        // El caso real del sandbox: dos espacios al final.
+        PAGOS_URL_PUBLICA_API: "https://api.ejemplo.cl  ",
+      },
+      [
+        "const { env } = await import('./src/env.ts');",
+        "const { urlConfirmacion, urlRetorno } = await import('./src/modules/pagos/pagos.firma.ts');",
+        "console.log(JSON.stringify({ confirmacion: urlConfirmacion(), retorno: urlRetorno('abc'), claves: [env.FLOW_API_KEY, env.FLOW_SECRET_KEY, env.FLOW_PLAN_ID] }));",
+      ].join("\n"),
+    );
+    expect(error).toBe("");
+    const resultado = JSON.parse(salida) as { confirmacion: string; retorno: string; claves: string[] };
+    expect(resultado.confirmacion).toMatch(/^https:\/\/api\.ejemplo\.cl\/pagos\/notificaciones\/confirmacion\?firma=[\w-]+$/);
+    expect(resultado.retorno).toMatch(/^https:\/\/api\.ejemplo\.cl\/pagos\/notificaciones\/retorno\?s=abc&firma=[\w-]+$/);
+    expect(resultado.claves).toEqual(["clave-ficticia", "secreto-ficticio", "PremiumMensual"]);
+  });
 
   it("NODE_ENV=production con el proveedor simulado: NO ARRANCA", () => {
     expect(arrancarCon({ NODE_ENV: "production", PAGOS_PROVEEDOR: "simulado" })).toMatch(/PAGOS_PROVEEDOR: "simulado" no cobra/);

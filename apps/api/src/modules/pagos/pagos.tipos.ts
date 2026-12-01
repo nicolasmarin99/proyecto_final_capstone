@@ -20,9 +20,15 @@ export interface ProveedorPagos {
   readonly nombre: NombreProveedor;
 
   /**
-   * Primer paso de la contratación: crea el cliente en el proveedor (o
-   * reutiliza el que ya tiene) y pide la página donde registrará su tarjeta.
-   * Devuelve a dónde redirigir el navegador.
+   * Crea el cliente en el proveedor y devuelve su id. IDEMPOTENTE por
+   * usuario: si el proveedor ya tiene un cliente con ese usuario (un intento
+   * anterior lo creó y falló después), devuelve ese mismo.
+   */
+  crearCliente(datos: DatosCliente): Promise<string>;
+
+  /**
+   * Pide la página donde el cliente registrará su tarjeta. Devuelve a dónde
+   * redirigir el navegador.
    */
   iniciarRegistro(datos: DatosRegistro): Promise<RegistroIniciado>;
 
@@ -47,19 +53,20 @@ export interface ProveedorPagos {
 
 export type NombreProveedor = "flow" | "simulado";
 
-export interface DatosRegistro {
-  /** Nuestro id de la suscripción: viaja como referencia externa. */
-  referencia: string;
-  idClienteExistente: string | null;
+export interface DatosCliente {
+  /** Nuestro id del usuario: es el externalId del cliente en el proveedor. */
   usuarioId: string;
   nombre: string;
   correo: string;
+}
+
+export interface DatosRegistro {
+  idClienteExterno: string;
   /** Adónde vuelve el navegador tras registrar la tarjeta (firmada, ver pagos.firma.ts). */
   urlRetorno: string;
 }
 
 export interface RegistroIniciado {
-  idClienteExterno: string;
   tokenRegistro: string;
   /** Página del proveedor (https) a la que se redirige el navegador. */
   urlRedireccion: string;
@@ -110,11 +117,17 @@ export interface PagoExterno {
   correoPagador: string | null;
 }
 
-/** Un fallo al hablar con el proveedor. `transitorio`: vale la pena reintentar. */
+/**
+ * Un fallo al hablar con el proveedor. `transitorio`: vale la pena reintentar
+ * (sin conexión, caído). Si no, el proveedor RECHAZÓ la petición, y
+ * `detalleProveedor` trae su mensaje (sin credenciales) para decidir qué
+ * decirle a la persona.
+ */
 export class ErrorProveedorPagos extends Error {
   constructor(
     mensaje: string,
     readonly transitorio: boolean,
+    readonly detalleProveedor: string = "",
   ) {
     super(mensaje);
     this.name = "ErrorProveedorPagos";
