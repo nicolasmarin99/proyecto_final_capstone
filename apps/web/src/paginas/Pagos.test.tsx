@@ -142,12 +142,20 @@ describe("Contratar Premium desde «Mi plan»", () => {
     expect(screen.getByText("El pago en línea estará disponible pronto.")).toBeInTheDocument();
   });
 
-  it("con una contratación esperando a Flow no ofrece contratar otra vez", async () => {
+  it("con una contratación esperando a Flow (salió del formulario sin terminar), ofrece volver a intentarlo", async () => {
     simularApi({ miPlan: planGratuito({ contratacionPendiente: true }) });
-    renderizar("/mi/plan?pago=procesando");
+    const irA = renderizar("/mi/plan?pago=procesando");
     expect(await screen.findByText(/Tienes una contratación esperando la confirmación de Flow/)).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(/esperando que Flow confirme tu pago/);
-    expect(screen.queryByRole("button", { name: "Contratar Premium" })).not.toBeInTheDocument();
+
+    const seccion = (await screen.findByRole("heading", { name: "Volver a intentarlo" })).closest("section");
+    if (!seccion) throw new Error("falta la sección");
+    expect(within(seccion).getByText(/no se te cobrará dos veces/)).toBeInTheDocument();
+    fireEvent.click(await within(seccion).findByRole("checkbox", { name: /Leí y acepto/ }));
+    fireEvent.click(within(seccion).getByRole("button", { name: "Contratar Premium" }));
+
+    await waitFor(() => expect(irA).toHaveBeenCalled());
+    expect(llamadas("POST", /\/api\/prestadores\/yo\/plan\/contratar$/)).toHaveLength(1);
   });
 });
 

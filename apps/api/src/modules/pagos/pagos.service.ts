@@ -20,6 +20,7 @@ import {
   clientePasarela,
   crearPendiente,
   datosContratante,
+  guardarClientePasarela,
   guardarSuscripcionExterna,
   incidentesRecientes,
   loteSincronizable,
@@ -85,6 +86,19 @@ function pagoNoDisponible(): ErrorHttp {
 
 function pasarelaCaida(): ErrorHttp {
   return new ErrorHttp(502, "PASARELA_NO_DISPONIBLE", "No pudimos comunicarnos con Flow. No se te cobró nada; intenta de nuevo en unos minutos.");
+}
+
+/**
+ * Qué decirle a la persona cuando la contratación no pudo empezar. «No
+ * pudimos comunicarnos» solo si Flow no respondió: si respondió y rechazó
+ * un dato, decirlo así. El detalle técnico queda en el log, nunca aquí.
+ */
+function errorDeContratacion(error: unknown): ErrorHttp {
+  if (!(error instanceof ErrorProveedorPagos) || error.transitorio) return pasarelaCaida();
+  if (/email/i.test(error.detalleProveedor)) {
+    return new ErrorHttp(422, "CORREO_NO_ACEPTADO", "Flow no acepta el correo de tu cuenta. Cámbialo en tu perfil por uno que uses y vuelve a intentarlo. No se te cobró nada.");
+  }
+  return new ErrorHttp(502, "PASARELA_RECHAZO", "Flow rechazó la solicitud. No se te cobró nada; si se repite, escríbenos a localclnacional@gmail.com.");
 }
 
 function sumarUnMes(fecha: Date): Date {
@@ -394,19 +408,17 @@ export async function contratar(usuarioId: string, versionTerminos: string): Pro
   }
 
   const id = randomUUID();
+  let idClienteExterno = await clientePasarela(usuarioId, proveedor.nombre);
   let registro;
   try {
-    registro = await proveedor.iniciarRegistro({
-      referencia: id,
-      idClienteExistente: await clientePasarela(usuarioId, proveedor.nombre),
-      usuarioId,
-      nombre: usuario.nombre,
-      correo: usuario.correo,
-      urlRetorno: urlRetorno(id),
-    });
+    if (!idClienteExterno) {
+      idClienteExterno = await proveedor.crearCliente({ usuarioId, nombre: usuario.nombre, correo: usuario.correo });
+      await guardarClientePasarela(usuarioId, proveedor.nombre, idClienteExterno);
+    }
+    registro = await proveedor.iniciarRegistro({ idClienteExterno, urlRetorno: urlRetorno(id) });
   } catch (error) {
     console.error("[pagos] No se pudo iniciar el registro en el proveedor:", error instanceof Error ? error.message : error);
-    throw pasarelaCaida();
+    throw errorDeContratacion(error);
   }
 
   const creada = await crearPendiente({
@@ -414,7 +426,7 @@ export async function contratar(usuarioId: string, versionTerminos: string): Pro
     usuarioId,
     planId: premium.id,
     proveedor: proveedor.nombre,
-    idClienteExterno: registro.idClienteExterno,
+    idClienteExterno,
     tokenRegistro: registro.tokenRegistro,
     caducaEn: new Date(Date.now() + MINUTOS_CADUCIDAD_PENDIENTE * MINUTO_MS),
     versionTerminosId: terminos.id,

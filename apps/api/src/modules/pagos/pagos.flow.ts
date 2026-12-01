@@ -3,6 +3,7 @@ import { instanteDesdeHoraChile } from "@localcl/shared";
 import {
   ErrorProveedorPagos,
   type CobroExterno,
+  type DatosCliente,
   type DatosRegistro,
   type EstadoCobro,
   type EstadoPagoExterno,
@@ -207,24 +208,57 @@ export class ProveedorFlow implements ProveedorPagos {
 
       const detalle = esObjeto(cuerpo) ? `${texto(cuerpo.code) ?? "?"}: ${texto(cuerpo.message) ?? "sin mensaje"}` : "sin cuerpo";
       const transitorio = respuesta.status >= 500 || respuesta.status === 429;
-      ultimo = new ErrorProveedorPagos(`Flow respondió ${respuesta.status} en ${ruta} (${detalle}).`, transitorio);
+      ultimo = new ErrorProveedorPagos(`Flow respondió ${respuesta.status} en ${ruta} (${detalle}).`, transitorio, detalle);
       if (!transitorio) throw ultimo;
     }
     throw ultimo;
   }
 
-  async iniciarRegistro(datos: DatosRegistro): Promise<RegistroIniciado> {
-    let idCliente = datos.idClienteExistente;
-    if (!idCliente) {
+  /**
+   * Idempotente por usuario. Flow no deja crear dos clientes con el mismo
+   * externalId («There is a customer with this externalId»): si un intento
+   * anterior lo creó y falló en el paso siguiente, se busca y se reutiliza.
+   * La búsqueda es por nombre (el único filtro de customer/list) y se
+   * confirma por externalId, que es nuestro id de usuario.
+   */
+  async crearCliente(datos: DatosCliente): Promise<string> {
+    try {
       const cliente = await this.llamar("POST", "/customer/create", { name: datos.nombre, email: datos.correo, externalId: datos.usuarioId }, false);
-      idCliente = esObjeto(cliente) ? texto(cliente.customerId) : null;
-      if (!idCliente) throw respuestaInesperada("customer/create sin customerId");
+      const id = esObjeto(cliente) ? texto(cliente.customerId) : null;
+      if (!id) throw respuestaInesperada("customer/create sin customerId");
+      return id;
+    } catch (error) {
+      // Solo ante un rechazo de Flow; un error de red se informa tal cual.
+      if (!(error instanceof ErrorProveedorPagos) || error.transitorio) throw error;
+      const existente = await this.buscarClientePorExternalId(datos);
+      if (existente) return existente;
+      throw error;
     }
-    const registro = await this.llamar("POST", "/customer/register", { customerId: idCliente, url_return: datos.urlRetorno }, true);
+  }
+
+  private async buscarClientePorExternalId(datos: DatosCliente): Promise<string | null> {
+    const LIMITE = 100;
+    for (let pagina = 0; pagina < 10; pagina += 1) {
+      const lista = await this.llamar("GET", "/customer/list", { start: String(pagina * LIMITE), limit: String(LIMITE), filter: datos.nombre }, true);
+      const filas = esObjeto(lista) && Array.isArray(lista.data) ? lista.data : [];
+      for (const fila of filas) {
+        if (esObjeto(fila) && texto(fila.externalId) === datos.usuarioId) {
+          const id = texto(fila.customerId);
+          if (id) return id;
+        }
+      }
+      const hayMas = esObjeto(lista) && (lista.hasMore === true || numero(lista.hasMore) === 1);
+      if (!hayMas) return null;
+    }
+    return null;
+  }
+
+  async iniciarRegistro(datos: DatosRegistro): Promise<RegistroIniciado> {
+    const registro = await this.llamar("POST", "/customer/register", { customerId: datos.idClienteExterno, url_return: datos.urlRetorno }, true);
     const url = esObjeto(registro) ? texto(registro.url) : null;
     const token = esObjeto(registro) ? texto(registro.token) : null;
     if (!url || !token) throw respuestaInesperada("customer/register sin url o token");
-    return { idClienteExterno: idCliente, tokenRegistro: token, urlRedireccion: urlDeFlow(url, token) };
+    return { tokenRegistro: token, urlRedireccion: urlDeFlow(url, token) };
   }
 
   async resultadoRegistro(tokenRegistro: string): Promise<ResultadoRegistro> {
