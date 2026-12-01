@@ -86,6 +86,7 @@ model Usuario {
   decisionesReporte       DecisionReporte[]
   fotosPerfil             FotoPerfil[]
   contrataciones          Contratacion[]
+  citasComoCliente        Cita[]
 
   @@index([rol])
   @@map("usuarios")
@@ -150,6 +151,7 @@ model PerfilPrestador {
   contactos       Contacto[]
   comunasAtencion PrestadorComuna[]
   contrataciones  Contratacion[]
+  citas           Cita[]
 
   @@index([comunaId])
   @@index([ubicacion], type: Gist)
@@ -257,14 +259,17 @@ model Servicio {
   creadoEn               DateTime                    @default(now()) @map("creado_en")
   actualizadoEn          DateTime                    @updatedAt @map("actualizado_en")
 
-  contactos    Contacto[]
-  denuncias    Denuncia[]
-  imagenes     ImagenServicio[]
-  valoraciones Valoracion[]
+  contactos      Contacto[]
+  denuncias      Denuncia[]
+  imagenes       ImagenServicio[]
+  valoraciones   Valoracion[]
   /// Registros privados de clientes. No cuentan como historial al borrar el
   /// servicio (SET NULL): si bloquearan el borrado, el prestador deduciría
   /// que alguien lo marcó como contratado.
   contrataciones Contratacion[]
+  /// Citas agendadas por este servicio. RESTRICT: el prestador las conoce
+  /// (es parte de ellas), así que pueden bloquear el borrado sin revelar nada.
+  citas          Cita[]
 
   /// Destino de la clave compuesta de contactos (servicio del mismo prestador).
   @@unique([id, prestadorId])
@@ -782,6 +787,77 @@ model Contratacion {
   @@index([servicioId])
   @@index([prestadorId])
   @@map("contrataciones")
+}
+
+// ─── Agenda ──────────────────────────────────────────────────────────────
+
+/// Ciclo de una cita. Una sola ronda, sin contrapropuestas:
+/// PROPUESTA → CONFIRMADA | RECHAZADA | VENCIDA (nadie respondió antes de la hora);
+/// CONFIRMADA → CANCELADA | REALIZADA (pasó la hora sin cancelarse).
+/// REALIZADA y VENCIDA las fija el servidor AL CONSULTAR (citas.repository,
+/// cerrarVencidas), sin proceso programado.
+enum EstadoCita {
+  PROPUESTA
+  CONFIRMADA
+  RECHAZADA
+  CANCELADA
+  REALIZADA
+  VENCIDA
+
+  @@map("estado_cita")
+}
+
+/// Quién hizo algo en una cita: el cliente o el prestador.
+enum ParteCita {
+  CLIENTE
+  PRESTADOR
+
+  @@map("parte_cita")
+}
+
+/// Fecha y hora que cliente y prestador YA acordaron por WhatsApp. La
+/// plataforma no negocia fechas: registra el acuerdo.
+///
+/// Todas las fechas son timestamptz: un instante en UTC, que se muestra en
+/// hora de Chile (packages/shared/src/agenda.ts). Una hora local sin zona
+/// quedaría corrida al cambiar el horario.
+///
+/// Reglas que impone la base (CHECK en la migración):
+/// - PROPUESTA o CONFIRMADA solo con una fecha posterior a su creación;
+/// - CANCELADA exige motivo, quién y cuándo; nada de eso en otro estado;
+/// - respondidaEn existe si y solo si alguien respondió la propuesta;
+/// - a lo más UNA propuesta abierta por cliente y prestador (índice único
+///   parcial): no hay contrapropuestas encadenadas.
+model Cita {
+  id                    String          @id @default(uuid())
+  clienteId             String          @map("cliente_id")
+  cliente               Usuario         @relation(fields: [clienteId], references: [id], onDelete: Restrict)
+  prestadorId           String          @map("prestador_id")
+  prestador             PerfilPrestador @relation(fields: [prestadorId], references: [id], onDelete: Restrict)
+  /// Clave compuesta: el servicio es de ESTE prestador.
+  servicioId            String          @map("servicio_id")
+  servicio              Servicio        @relation(fields: [servicioId, prestadorId], references: [id, prestadorId], onDelete: Restrict, onUpdate: Restrict)
+  inicio                DateTime        @db.Timestamptz(3)
+  duracionMinutos       Int?            @map("duracion_minutos")
+  estado                EstadoCita      @default(PROPUESTA)
+  propuestaPor          ParteCita       @map("propuesta_por")
+  nota                  String?
+  /// Cuándo la otra parte confirmó o rechazó.
+  respondidaEn          DateTime?       @map("respondida_en") @db.Timestamptz(3)
+  motivoRechazo         String?         @map("motivo_rechazo")
+  canceladaPor          ParteCita?      @map("cancelada_por")
+  canceladaEn           DateTime?       @map("cancelada_en") @db.Timestamptz(3)
+  motivoCancelacion     String?         @map("motivo_cancelacion")
+  /// Para no repetir el recordatorio del día anterior.
+  recordatorioEnviadoEn DateTime?       @map("recordatorio_enviado_en") @db.Timestamptz(3)
+  creadoEn              DateTime        @default(now()) @map("creado_en") @db.Timestamptz(3)
+  actualizadoEn         DateTime        @updatedAt @map("actualizado_en") @db.Timestamptz(3)
+
+  @@index([clienteId, inicio])
+  @@index([prestadorId, inicio])
+  @@index([servicioId])
+  @@index([estado, inicio])
+  @@map("citas")
 }
 
 // ─── Cumplimiento ────────────────────────────────────────────────────────

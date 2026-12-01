@@ -81,11 +81,14 @@ export async function actualizarServicio(id: string, campos: CamposServicio) {
  * borrado, el prestador deduciría que alguien marcó su servicio.
  */
 export async function contarReferencias(id: string) {
-  const [contactos, denuncias] = await Promise.all([
+  // Las citas también: las conoce el propio prestador (es parte de ellas), así
+  // que bloquear el borrado no le revela nada, a diferencia de las contrataciones.
+  const [contactos, denuncias, citas] = await Promise.all([
     prisma.contacto.count({ where: { servicioId: id } }),
     prisma.denuncia.count({ where: { servicioId: id } }),
+    prisma.cita.count({ where: { servicioId: id } }),
   ]);
-  return contactos + denuncias;
+  return contactos + denuncias + citas;
 }
 
 export async function eliminarServicio(id: string) {

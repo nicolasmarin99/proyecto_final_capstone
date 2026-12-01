@@ -6,6 +6,7 @@ import { useAuth } from "../auth/ContextoAuth";
 import { Avatar } from "../componentes/Avatar";
 import { Boton } from "../componentes/Boton";
 import { ListaCertificaciones, ListaCursos, SelloCertificaciones } from "../componentes/Certificaciones";
+import { CitaEnServicio } from "../componentes/CitaEnServicio";
 import { ContratacionServicio } from "../componentes/ContratacionServicio";
 import { FormularioValoracion } from "../componentes/FormularioValoracion";
 import { GaleriaServicio } from "../componentes/GaleriaServicio";
@@ -260,6 +261,14 @@ export default function PaginaServicio({ cliente = clienteApi }: { cliente?: Cli
                       </p>
                     )}
                   </div>
+                  {usuario && (
+                    <CitaEnServicio
+                      servicio={{ id: servicio.id, titulo: servicio.titulo }}
+                      nombrePrestador={servicio.prestador.nombre}
+                      cliente={cliente}
+                      version={versionContacto}
+                    />
+                  )}
                   {usuario && (
                     <ContratacionServicio
                       servicioId={servicio.id}

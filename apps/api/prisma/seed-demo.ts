@@ -20,7 +20,7 @@ import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { MAXIMO_IMAGENES_SERVICIO, fechaDeHoyEnChile } from "@localcl/shared";
+import { MAXIMO_IMAGENES_SERVICIO, fechaDeHoyEnChile, instanteDesdeHoraChile } from "@localcl/shared";
 import { hash } from "@node-rs/argon2";
 import { prisma } from "../src/db.js";
 import type { MotivoDenuncia, UnidadPrecio } from "../src/generated/prisma/client.js";
@@ -774,6 +774,95 @@ async function sembrarContrataciones(): Promise<number> {
   return creadas;
 }
 
+interface CitaDemo {
+  /** Índice en CLIENTES_DEMO. Debe tener un contacto con ese prestador (lo siembra sembrarValoraciones). */
+  cliente: number;
+  prestador: string;
+  servicio: string;
+  /** Días desde hoy (negativo: en el pasado) y hora, en hora de Chile. */
+  dias: number;
+  hora: string;
+  duracionMinutos: number | null;
+  estado: "PROPUESTA" | "CONFIRMADA" | "RECHAZADA" | "CANCELADA" | "REALIZADA" | "VENCIDA";
+  propuestaPor: "CLIENTE" | "PRESTADOR";
+  nota?: string;
+  motivoRechazo?: string;
+  cancelacion?: { por: "CLIENTE" | "PRESTADOR"; motivo: string };
+}
+
+/**
+ * Citas de demostración en los SEIS estados, pensadas para mostrar cada caso:
+ * - Pedro tiene mañana a las 10:00 una CONFIRMADA con Camila, y Matías le
+ *   PROPUSO las 10:30 del mismo día: al confirmarla, Pedro ve el choque.
+ * - Carolina le propuso una a Camila: aparece en «Esperan tu respuesta».
+ * - Camila tiene una REALIZADA y una RECHAZADA con Pedro; Fernanda, una
+ *   CANCELADA con Jorge y una VENCIDA con Carolina.
+ * La de mañana sirve también para probar el recordatorio (npm run citas:recordar).
+ */
+const CITAS_DEMO: CitaDemo[] = [
+  { cliente: 0, prestador: "demo.pedro@localcl.cl", servicio: "Mantención e instalación de calefont", dias: 1, hora: "10:00", duracionMinutos: 60, estado: "CONFIRMADA", propuestaPor: "CLIENTE", nota: "Departamento 302, tocar el timbre dos veces." },
+  { cliente: 1, prestador: "demo.pedro@localcl.cl", servicio: "Mantención e instalación de calefont", dias: 1, hora: "10:30", duracionMinutos: 90, estado: "PROPUESTA", propuestaPor: "CLIENTE" },
+  { cliente: 0, prestador: "demo.carolina@localcl.cl", servicio: "Tableros eléctricos y certificación TE1", dias: 5, hora: "15:00", duracionMinutos: 120, estado: "PROPUESTA", propuestaPor: "PRESTADOR", nota: "Llevo el certificado TE1 impreso." },
+  { cliente: 0, prestador: "demo.pedro@localcl.cl", servicio: "Mantención e instalación de calefont", dias: -30, hora: "11:00", duracionMinutos: 60, estado: "REALIZADA", propuestaPor: "PRESTADOR" },
+  { cliente: 0, prestador: "demo.pedro@localcl.cl", servicio: "Gasfitería a domicilio", dias: 8, hora: "09:00", duracionMinutos: null, estado: "RECHAZADA", propuestaPor: "CLIENTE", motivoRechazo: "Ese día estoy fuera de Santiago." },
+  { cliente: 2, prestador: "demo.jorge@localcl.cl", servicio: "Cerrajería de urgencia 24 horas", dias: 3, hora: "18:00", duracionMinutos: 30, estado: "CANCELADA", propuestaPor: "CLIENTE", cancelacion: { por: "PRESTADOR", motivo: "Tuve una urgencia y no alcanzo a llegar." } },
+  { cliente: 2, prestador: "demo.carolina@localcl.cl", servicio: "Tableros eléctricos y certificación TE1", dias: -2, hora: "16:00", duracionMinutos: null, estado: "VENCIDA", propuestaPor: "CLIENTE" },
+];
+
+/** El instante de esa hora de Chile, hace o dentro de `dias` días. */
+function instanteChile(dias: number, hora: string): Date {
+  const fecha = new Date(new Date(`${fechaDeHoyEnChile()}T00:00:00Z`).getTime() + dias * 24 * HORA).toISOString().slice(0, 10);
+  const resultado = instanteDesdeHoraChile(fecha, hora);
+  if (!("instante" in resultado)) throw new Error(`La hora de demostración ${fecha} ${hora} no existe en Chile.`);
+  return resultado.instante;
+}
+
+/**
+ * Siembra la agenda. Se REHACE en cada corrida: se borran las citas de los
+ * clientes de demostración y se vuelven a crear con fechas relativas a hoy,
+ * así «mañana» siempre es mañana. Las fechas de creación y respuesta se
+ * fijan antes de la cita, como habría ocurrido de verdad (y como exige el
+ * CHECK citas_fecha_futura_al_crearse).
+ */
+async function sembrarCitas(): Promise<number> {
+  const correos = [...new Set(CITAS_DEMO.map((cita) => cita.cliente))].flatMap((i) => (CLIENTES_DEMO[i] ? [CLIENTES_DEMO[i].correo] : []));
+  await prisma.cita.deleteMany({ where: { cliente: { correo: { in: correos } } } });
+
+  let creadas = 0;
+  for (const demo of CITAS_DEMO) {
+    const cliente = await prisma.usuario.findUnique({ where: { correo: CLIENTES_DEMO[demo.cliente]?.correo ?? "" }, select: { id: true } });
+    const servicio = await prisma.servicio.findFirst({
+      where: { titulo: demo.servicio, prestador: { usuario: { correo: demo.prestador } } },
+      select: { id: true, prestadorId: true },
+    });
+    if (!cliente || !servicio) continue;
+    const inicio = instanteChile(demo.dias, demo.hora);
+    // Se registró una semana antes de la cita (o hace una hora, si la cita es pronto) y se respondió al día siguiente.
+    const creadoEn = new Date(Math.min(inicio.getTime() - 7 * 24 * HORA, Date.now() - HORA));
+    const respondida = ["CONFIRMADA", "RECHAZADA", "CANCELADA", "REALIZADA"].includes(demo.estado);
+    await prisma.cita.create({
+      data: {
+        clienteId: cliente.id,
+        prestadorId: servicio.prestadorId,
+        servicioId: servicio.id,
+        inicio,
+        duracionMinutos: demo.duracionMinutos,
+        estado: demo.estado,
+        propuestaPor: demo.propuestaPor,
+        nota: demo.nota ?? null,
+        respondidaEn: respondida ? new Date(creadoEn.getTime() + 24 * HORA) : null,
+        motivoRechazo: demo.motivoRechazo ?? null,
+        canceladaPor: demo.cancelacion?.por ?? null,
+        canceladaEn: demo.cancelacion ? new Date(creadoEn.getTime() + 2 * 24 * HORA) : null,
+        motivoCancelacion: demo.cancelacion?.motivo ?? null,
+        creadoEn,
+      },
+    });
+    creadas += 1;
+  }
+  return creadas;
+}
+
 async function main() {
   const hashContrasena = await hash(CONTRASENA);
   let servicios = 0;
@@ -884,6 +973,7 @@ async function main() {
   const valoraciones = await sembrarValoraciones(hashContrasena);
   // Después de las valoraciones: necesita los contactos que ellas siembran.
   const contrataciones = await sembrarContrataciones();
+  const citas = await sembrarCitas();
 
   // Se vectorizan, en lotes, los servicios nuevos o cuyo texto cambió (los
   // demás conservan su vector), con el proveedor de EMBEDDINGS_PROVEEDOR. Si
@@ -896,7 +986,7 @@ async function main() {
   );
 
   console.log(
-    `${PRESTADORES.length} prestadores, ${servicios} servicios, ${fotos} fotos, ${reportes} reportes, ${valoraciones} valoraciones nuevas y ${contrataciones} servicios contratados de demostración listos`,
+    `${PRESTADORES.length} prestadores, ${servicios} servicios, ${fotos} fotos, ${reportes} reportes, ${valoraciones} valoraciones nuevas, ${contrataciones} servicios contratados y ${citas} citas de demostración listos`,
   );
   if (fotos === 0) {
     console.log(`Sin fotos: copia archivos JPG, PNG o WEBP en ${CARPETA_FOTOS} (ver su README.md) y vuelve a correr el seed.`);

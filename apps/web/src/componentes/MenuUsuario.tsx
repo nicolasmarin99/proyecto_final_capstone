@@ -21,6 +21,10 @@ interface Opcion {
 function opcionesPara(usuario: Usuario, tienePerfil: boolean | null): Opcion[] {
   const opciones: Opcion[] = [{ texto: "Mi cuenta", ruta: "/perfil" }];
 
+  if (usuario.rol === "CLIENTE" || usuario.rol === "PRESTADOR") {
+    opciones.push({ texto: "Mi agenda", ruta: "/agenda" });
+  }
+
   if (usuario.rol === "PRESTADOR" && tienePerfil === false) {
     opciones.push({ texto: "Completar perfil", ruta: "/mi/perfil" });
   }
