@@ -78,6 +78,12 @@ function seccionesDe(estado: EstadoPrestador | null): Seccion[] {
       // Sin etiqueta de estado: no hay nada que completar, solo revisar.
       estado: null,
     },
+    {
+      ruta: "/mi/plan",
+      texto: "Mi plan",
+      icono: "bandeja",
+      estado: null,
+    },
   ];
 }
 

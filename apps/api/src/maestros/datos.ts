@@ -520,3 +520,14 @@ export const TERMINOS_INICIALES = {
     "5. Tratamos tus datos personales conforme a la Ley N° 19.628 sobre protección de la vida privada.",
   ].join("\n"),
 };
+
+/**
+ * Los planes de los prestadores. Se CREAN una vez y después son datos de
+ * la base: cargarMaestros no los sobrescribe, así que cambiar el precio o
+ * el límite es un cambio en la base (y queda en el código solo el valor
+ * inicial). El código del plan es lo único que el código conoce.
+ */
+export const PLANES = [
+  { codigo: "GRATUITO", nombre: "Gratuito", precioMensual: 0, limiteServicios: 2, conDestacados: false },
+  { codigo: "PREMIUM", nombre: "Premium", precioMensual: 4990, limiteServicios: null, conDestacados: true },
+] as const;

@@ -20,9 +20,10 @@ import { motivosDeOcultamiento } from "../reportes/reportes.repository.js";
 import { resumenCorto, resumenDe } from "../valoraciones/valoraciones.resumen.js";
 import { esServicioVisible, serviciosVisiblesEntre } from "./servicios.visibilidad.js";
 import { indexarSinInterrumpir } from "./servicios.indexacion.js";
-import { buscarServiciosPublicados, categoriasCercanas } from "./servicios.busqueda.repository.js";
+import { buscarServiciosPublicados, categoriasCercanas, type FilaTarjeta } from "./servicios.busqueda.repository.js";
 import { obtenerProveedorEmbeddings } from "../embeddings/index.js";
 import { env } from "../../env.js";
+import { exigirCupoParaServicioNuevo } from "../planes/planes.service.js";
 
 /**
  * La respuesta para todo servicio que el público no puede ver: no existe,
@@ -35,7 +36,8 @@ export function servicioNoVisible(): ErrorHttp {
 }
 import { imagenesPropias, imagenPublica, urlMiniatura } from "../imagenes/imagenes.urls.js";
 import { obtenerAlmacenamientoPublico } from "../almacenamiento/index.js";
-import type { DatosServicio, FiltrosBusqueda } from "./servicios.schema.js";
+import type { DatosServicio, FiltrosBusqueda, FiltrosDestacados } from "./servicios.schema.js";
+import { candidatosDestacados } from "./servicios.destacados.repository.js";
 
 type ServicioConImagenes = Awaited<ReturnType<typeof crearServicio>>;
 
@@ -138,7 +140,12 @@ export async function crear(usuarioId: string, datos: DatosServicio) {
   const categoriaId = await idCategoria(datos.categoria);
   const pendientes = requisitosPendientes(perfil);
 
-  const servicio = await crearServicio(perfil.id, campos(datos, categoriaId, estadoFinal(datos.estado, pendientes)));
+  // El límite del plan se evalúa SOLO aquí, al crear uno nuevo, y dentro de
+  // la misma transacción que lo crea. Editar (servicios.service, editar),
+  // pausar o reactivar nunca pasa por el límite.
+  const servicio = await crearServicio(perfil.id, campos(datos, categoriaId, estadoFinal(datos.estado, pendientes)), (tx) =>
+    exigirCupoParaServicioNuevo(tx, usuarioId, perfil.id),
+  );
   // El vector del significado se calcula al publicar, no al buscar. Si el
   // proveedor falla, el servicio queda igual guardado, sin vector.
   await indexarSinInterrumpir(servicio.id);
@@ -381,7 +388,36 @@ function coincidencia(fila: { porTexto: boolean; porSignificado: boolean }): "te
 }
 
 /**
- * Búsqueda pública: solo servicios PUBLICADOS de prestadores con la/**
+ * La tarjeta pública de un servicio, armada campo por campo: del prestador
+ * salen su nombre, hasta tres comunas y si tiene certificaciones públicas.
+ * Nunca teléfono, correo ni RUT. La usan el buscador y los destacados.
+ */
+function tarjetaPublica(fila: FilaTarjeta) {
+  const comunas = fila.comunas ?? [];
+  return {
+    id: fila.id,
+    titulo: fila.titulo,
+    categoria: { slug: fila.categoriaSlug, nombre: fila.categoriaNombre },
+    categoriaPersonalizada: fila.categoriaPersonalizada,
+    precioDesde: fila.precioDesde,
+    precioHasta: fila.precioHasta,
+    unidadPrecio: fila.unidadPrecio,
+    // Explícito para quien consuma la API sin conocer la convención.
+    aConvenir: fila.precioDesde === null,
+    // Solo la primera imagen visible, en tamaño de miniatura; null si no tiene.
+    imagen: fila.imagenIdentificador ? urlMiniatura(fila.imagenIdentificador) : null,
+    prestador: {
+      nombre: fila.prestadorNombre,
+      comunas,
+      comunasRestantes: Math.max(0, fila.totalComunas - comunas.length),
+      conCertificaciones: fila.conCertificaciones,
+    },
+    // Las de este servicio (no las del prestador en general).
+    valoraciones: resumenCorto(fila.valoracionesCantidad, fila.valoracionesSuma),
+  };
+}
+
+/**
  * Búsqueda pública: solo servicios PUBLICADOS de prestadores con la
  * identidad verificada. Como en publico(), la respuesta se arma campo por
  * campo: del prestador salen su nombre, hasta tres comunas y si tiene
@@ -419,33 +455,12 @@ export async function buscar(filtros: FiltrosBusqueda) {
       : [];
 
   return {
-    resultados: filas.map((fila) => {
-      const comunas = fila.comunas ?? [];
-      return {
-        id: fila.id,
-        titulo: fila.titulo,
-        categoria: { slug: fila.categoriaSlug, nombre: fila.categoriaNombre },
-        categoriaPersonalizada: fila.categoriaPersonalizada,
-        precioDesde: fila.precioDesde,
-        precioHasta: fila.precioHasta,
-        unidadPrecio: fila.unidadPrecio,
-        // Explícito para quien consuma la API sin conocer la convención.
-        aConvenir: fila.precioDesde === null,
-        // Solo la primera imagen visible, en tamaño de miniatura; null si no tiene.
-        imagen: fila.imagenIdentificador ? urlMiniatura(fila.imagenIdentificador) : null,
-        prestador: {
-          nombre: fila.prestadorNombre,
-          comunas,
-          comunasRestantes: Math.max(0, fila.totalComunas - comunas.length),
-          conCertificaciones: fila.conCertificaciones,
-        },
-        // Las de este servicio (no las del prestador en general).
-        valoraciones: resumenCorto(fila.valoracionesCantidad, fila.valoracionesSuma),
-        // «significado»: apareció sin compartir palabras con la búsqueda. La
-        // web lo indica para que se entienda por qué está. null sin texto.
-        coincidencia: coincidencia(fila),
-      };
-    }),
+    resultados: filas.map((fila) => ({
+      ...tarjetaPublica(fila),
+      // «significado»: apareció sin compartir palabras con la búsqueda. La
+      // web lo indica para que se entienda por qué está. null sin texto.
+      coincidencia: coincidencia(fila),
+    })),
     pagina: filtros.pagina,
     porPagina: filtros.porPagina,
     // Fuera de rango (pagina más allá del final) no hay filas de donde leerlo.
@@ -454,4 +469,66 @@ export async function buscar(filtros: FiltrosBusqueda) {
     incluyeRelacionados: filas.some((fila) => fila.porSignificado && !fila.porTexto),
     sugerencias,
   };
+}
+
+// ─── Destacados ──────────────────────────────────────────────────────────
+
+/** Cuántos destacados muestra cada lugar. */
+export const DESTACADOS_EN_PORTADA = 6;
+export const DESTACADOS_EN_BUSQUEDA = 3;
+/** Máximo de destacados por combinación de categoría y comuna. */
+export const CUPOS_POR_CATEGORIA_Y_COMUNA = 3;
+/** Candidatos que se leen antes de aplicar los cupos: más que suficientes para llenar 6. */
+const CANDIDATOS_DESTACADOS = 200;
+const HORA_MS = 60 * 60 * 1000;
+
+/**
+ * La semilla de la rotación: el número de la hora (horas desde 1970, UTC).
+ * Igual durante toda la hora, distinta en la siguiente. Se puede pasar
+ * `ahora` para probarla.
+ */
+export function semillaDeRotacion(ahora: Date): string {
+  return String(Math.floor(ahora.getTime() / HORA_MS));
+}
+
+/**
+ * La franja de destacados: servicios de prestadores con un plan con
+ * destacados vigente, que el público puede ver, y que coinciden con los
+ * filtros de la búsqueda.
+ *
+ * Los candidatos llegan en el orden de rotación de esta hora; aquí se
+ * aplican los cupos, recorriéndolos en ese orden:
+ * - a lo más CUPOS_POR_CATEGORIA_Y_COMUNA por categoría y comuna (la comuna
+ *   filtrada, o la base del prestador si no se filtró);
+ * - uno por prestador: un premium con muchos servicios no acapara la franja;
+ * - hasta 6 en la portada y 3 en la búsqueda.
+ *
+ * No toca el orden de los resultados del buscador: es otra consulta.
+ */
+export async function destacados(filtros: FiltrosDestacados, ahora: Date = new Date()) {
+  const maximo = filtros.lugar === "portada" ? DESTACADOS_EN_PORTADA : DESTACADOS_EN_BUSQUEDA;
+  const candidatos = await candidatosDestacados({
+    semilla: semillaDeRotacion(ahora),
+    consulta: consultaPorPrefijos(filtros.q),
+    categoria: filtros.categoria ?? null,
+    comuna: filtros.comuna ?? null,
+    precioMax: filtros.precioMax ?? null,
+    comunasPorResultado: COMUNAS_POR_RESULTADO,
+    maximo: CANDIDATOS_DESTACADOS,
+  });
+
+  const usadosPorCupo = new Map<string, number>();
+  const prestadores = new Set<string>();
+  const elegidos: ReturnType<typeof tarjetaPublica>[] = [];
+  for (const fila of candidatos) {
+    if (elegidos.length >= maximo) break;
+    if (prestadores.has(fila.prestadorId)) continue;
+    const cupo = `${fila.categoriaId}|${filtros.comuna ?? fila.comunaBase}`;
+    const usados = usadosPorCupo.get(cupo) ?? 0;
+    if (usados >= CUPOS_POR_CATEGORIA_Y_COMUNA) continue;
+    usadosPorCupo.set(cupo, usados + 1);
+    prestadores.add(fila.prestadorId);
+    elegidos.push(tarjetaPublica(fila));
+  }
+  return { destacados: elegidos };
 }
