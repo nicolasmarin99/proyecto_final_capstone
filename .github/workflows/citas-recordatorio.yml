@@ -49,8 +49,12 @@ jobs:
           node-version: 24
           cache: npm
 
+      # --include=dev: el job corre con NODE_ENV=production (para que env.ts
+      # aplique las reglas de producción), y con esa variable npm ci omite las
+      # dependencias de desarrollo. Entre ellas está tsx, que ejecuta el script:
+      # sin esta opción, el paso final falla con «tsx: not found».
       - name: Instalar dependencias
-        run: npm ci
+        run: npm ci --include=dev
 
       - name: Compilar paquete compartido
         run: npm run build --workspace=@localcl/shared
