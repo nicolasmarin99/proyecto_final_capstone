@@ -14,8 +14,9 @@
  * ejemplo, la eliminación de cuentas pasa a ser automática), el texto se
  * actualiza con una versión nueva.
  *
- * ANTES DE PUBLICAR EN PRODUCCIÓN: reemplazar [CORREO DE CONTACTO] y
- * [DOMICILIO], y hacer revisar el texto por un abogado.
+ * El responsable se identifica por el correo de contacto, sin domicilio
+ * (decisión del equipo). ANTES DE PUBLICAR EN PRODUCCIÓN: hacer revisar el
+ * texto por un abogado.
  */
 
 const CONTENIDO_2026_11 = `# Términos y condiciones y Política de privacidad de LocalCL
@@ -28,7 +29,7 @@ Este documento tiene dos partes: los términos y condiciones de uso de la plataf
 
 ### 1. Quiénes somos y qué es LocalCL
 
-LocalCL es una plataforma web desarrollada como proyecto de título de Duoc UC por el Equipo LocalCL (en adelante, «LocalCL», «nosotros»), con domicilio en [DOMICILIO] y correo de contacto [CORREO DE CONTACTO].
+LocalCL es una plataforma web desarrollada como proyecto de título de Duoc UC por el Equipo LocalCL (en adelante, «LocalCL», «nosotros»). Su correo de contacto es localclnacional@gmail.com.
 
 LocalCL permite que personas que buscan un servicio (clientes) encuentren a personas que lo ofrecen (prestadores), revisen su información y credenciales, y los contacten.
 
@@ -107,7 +108,7 @@ Sigues siendo titular del contenido que publicas (textos y fotos). Nos autorizas
 
 ### 13. Suspensión y término de la cuenta
 
-Podemos ocultar contenido o suspender una cuenta que infrinja estos términos, con un motivo registrado. Puedes dejar de usar LocalCL en cualquier momento y solicitar la eliminación de tu cuenta escribiendo a [CORREO DE CONTACTO]. Si tu cuenta tiene historial que afecta a otras personas (contactos, valoraciones o decisiones de moderación), eliminamos o anonimizamos tus datos personales y conservamos el resto sin identificarte.
+Podemos ocultar contenido o suspender una cuenta que infrinja estos términos, con un motivo registrado. Puedes dejar de usar LocalCL en cualquier momento y solicitar la eliminación de tu cuenta escribiendo a localclnacional@gmail.com. Si tu cuenta tiene historial que afecta a otras personas (contactos, valoraciones o decisiones de moderación), eliminamos o anonimizamos tus datos personales y conservamos el resto sin identificarte.
 
 ### 14. Responsabilidad y disponibilidad
 
@@ -123,7 +124,7 @@ Estos términos se rigen por las leyes de la República de Chile. Cualquier conf
 
 ### 1. Responsable del tratamiento
 
-El responsable del tratamiento de tus datos personales es el Equipo LocalCL, proyecto de título de Duoc UC, con domicilio en [DOMICILIO]. Para cualquier consulta o para ejercer tus derechos escríbenos a [CORREO DE CONTACTO].
+El responsable del tratamiento de tus datos personales es el Equipo LocalCL, proyecto de título de Duoc UC. Para cualquier consulta o para ejercer tus derechos escríbenos a localclnacional@gmail.com.
 
 ### 2. Normativa
 
@@ -214,7 +215,7 @@ Como titular de tus datos tienes derecho a:
 - Bloqueo: pedir la suspensión temporal del tratamiento mientras se resuelve una solicitud tuya.
 - No ser objeto de decisiones basadas únicamente en tratamientos automatizados. En LocalCL las decisiones sobre tu identidad, tus credenciales y la moderación las toma siempre una persona.
 
-Algunos datos los puedes corregir o eliminar tú mismo desde tu perfil, como tu foto, tus servicios o tu historial de servicios contratados. Para todo lo demás escríbenos a [CORREO DE CONTACTO] indicando qué derecho quieres ejercer. Podremos pedirte que acredites tu identidad. Ejercer estos derechos es gratuito y responderemos dentro de los plazos que establece la ley.
+Algunos datos los puedes corregir o eliminar tú mismo desde tu perfil, como tu foto, tus servicios o tu historial de servicios contratados. Para todo lo demás escríbenos a localclnacional@gmail.com indicando qué derecho quieres ejercer. Podremos pedirte que acredites tu identidad. Ejercer estos derechos es gratuito y responderemos dentro de los plazos que establece la ley.
 
 Si no quedas conforme con nuestra respuesta, puedes reclamar ante la Agencia de Protección de Datos Personales una vez que esté en funciones o, según corresponda, ante los tribunales de justicia.
 

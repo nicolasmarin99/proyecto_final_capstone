@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { app } from "../../src/app.js";
 import { prisma } from "../../src/db.js";
 import { cargarMaestros } from "../../src/maestros/cargarMaestros.js";
+import { TERMINOS_2026_11 } from "../../src/maestros/terminos.js";
 import { ACEPTACION_REGISTRO, TERMINOS_ACEPTADOS, VERSION_TERMINOS_VIGENTE } from "../terminos.js";
 
 const CONTRASENA = "contrasena-segura-123";
@@ -81,6 +82,16 @@ describe("GET /terminos/vigente", () => {
     expect(contenido).toContain("Parte II. Política de privacidad");
     for (const ley of ["Ley N° 19.628", "Ley N° 21.719", "Ley N° 19.496"]) expect(contenido).toContain(ley);
     expect(contenido).toContain("mayor de 18 años");
+  });
+
+  it("el texto que se publica identifica cómo contactar al responsable y no le quedan marcadores sin completar", () => {
+    // El texto fuente y no el de la base: una versión ya cargada nunca se reescribe,
+    // así que una base local antigua podría conservar un borrador.
+    const { contenido } = TERMINOS_2026_11;
+
+    // El canal para ejercer los derechos: en la identificación del responsable y en la sección de derechos.
+    expect(contenido.match(/localclnacional@gmail\.com/g)?.length).toBeGreaterThanOrEqual(3);
+    expect(contenido).not.toMatch(/\[[A-ZÁÉÍÓÚÑ ]+\]/);
   });
 });
 
